@@ -65,6 +65,11 @@
           "SkiaSharp.NativeAssets.macOS": "3.119.0"
         }
       },
+      "SkiaSharp.NativeAssets.Linux.NoDependencies": {
+        "type": "Transitive",
+        "resolved": "3.119.0",
+        "contentHash": "e92vdqf1VOETPjy1T67Fs1zPxfGMM1nbrpt69GM5foXSI/iIbq6L9avPz/bl/DbWtb81D0yF/NKjRmXuOZoLcg=="
+      },
       "SkiaSharp.NativeAssets.macOS": {
         "type": "Transitive",
         "resolved": "3.119.0",
@@ -131,8 +136,9 @@
       "leaf.plugins.leafcommons": {
         "type": "Project",
         "dependencies": {
-          "Leaf.Sdk": "[1.0.0, )",
-          "SkiaSharp": "[3.119.0, )"
+          "Leaf.Sdk": "[0.1.18, )",
+          "SkiaSharp": "[3.119.0, )",
+          "SkiaSharp.NativeAssets.Linux.NoDependencies": "[3.119.0, )"
         }
       },
       "leaf.sdk": {
