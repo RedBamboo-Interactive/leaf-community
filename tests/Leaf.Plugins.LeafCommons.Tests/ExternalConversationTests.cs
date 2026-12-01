@@ -657,7 +657,7 @@ public sealed partial class ExternalConversationTests : IDisposable
             NullLogger<PublicAgentConversationCoordinator>.Instance,
             noSentinel ? CommonsOutboundReview.Unavailable
                 : new CommonsOutboundReview((IUntrustedContentReview?)kernel ?? sentinel, entities: entities, requests: requests),
-            cdn is null || assets is null ? null : new CommonsInboundImages(new HttpClient(cdn), assets, state),
+            cdn is null || assets is null ? null : new CommonsInboundImages(new FixedHttpClientFactory(cdn), assets, state),
             assets)
         {
             OutboundRetryDelay = _ => TimeSpan.Zero,

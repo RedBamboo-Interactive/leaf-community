@@ -93,7 +93,7 @@ public static class CommonsImages
 /// are fetched, without redirects and within the size bound; the type and dimensions come from
 /// the bytes. An image that fails any check is left out and counted, never passed on as a URL.
 /// </summary>
-public sealed class CommonsInboundImages(HttpClient http, IAssets assets, ICommonsAudit audit,
+public sealed class CommonsInboundImages(IHttpClientFactory clients, IAssets assets, ICommonsAudit audit,
     ILogger<CommonsInboundImages>? logger = null)
 {
     public const string HttpClientName = "commons-discord-cdn";
@@ -139,6 +139,10 @@ public sealed class CommonsInboundImages(HttpClient http, IAssets assets, ICommo
             return (null, "image_url_not_allowed");
         if (image.Size > CommonsImages.MaxImageBytes) return (null, "image_too_large");
         byte[] bytes;
+        // One client per download, never kept in a field: this singleton belongs to the container
+        // that owns the factory, and a handler it still held after expiry would keep that
+        // factory's cleanup timer, and so the whole disposed host, alive.
+        var http = clients.CreateClient(HttpClientName);
         try
         {
             using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
