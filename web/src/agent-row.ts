@@ -49,6 +49,15 @@ export function customRelayBadge(overrideActive: boolean): string | null {
   return overrideActive ? "Custom relay" : null
 }
 
+/**
+ * Removes the custom image. Under the Custom image source there would be nothing left to publish and the
+ * save would be refused, so the source goes back to the Agent avatar; under Current outfit only the
+ * optional nsfw stand-in is cleared.
+ */
+export function removeCustomAvatar<T extends { avatarSource: string; customAvatarAsset?: string | null }>(agent: T): T {
+  return { ...agent, customAvatarAsset: "", avatarSource: agent.avatarSource === "custom" ? "agent-avatar" : agent.avatarSource }
+}
+
 /** The preview URL of a custom image saved as an Asset id or chosen as a /api/assets/… URL. */
 export function customAvatarPreview(value?: string | null): string | null {
   const trimmed = value?.trim()

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { agentConnectionLabel, avatarNotice, customAvatarPreview, customRelayBadge, isRelaySuspension } from "./agent-row.ts"
+import { agentConnectionLabel, avatarNotice, customAvatarPreview, customRelayBadge, isRelaySuspension, removeCustomAvatar } from "./agent-row.ts"
 
 test("projects connector state into person-facing labels", () => {
   assert.equal(agentConnectionLabel(true, true, "active"), "Connected")
@@ -66,4 +66,13 @@ test("a custom image previews from its Asset id or its /api/assets URL only", ()
   assert.equal(customAvatarPreview("/api/assets/a%20b.png"), "/api/assets/a%20b.png")
   assert.equal(customAvatarPreview(""), null)
   assert.equal(customAvatarPreview(null), null)
+})
+
+test("removing the custom image leaves a configuration the server accepts", () => {
+  // Under Custom image, an empty image is refused on save (custom_avatar_missing): back to the Agent avatar.
+  assert.deepEqual(removeCustomAvatar({ avatarSource: "custom", customAvatarAsset: "5d0e4f1a.png", enabled: true }),
+    { avatarSource: "agent-avatar", customAvatarAsset: "", enabled: true })
+  // Under Current outfit, the image is only the optional nsfw stand-in: the source stays.
+  assert.deepEqual(removeCustomAvatar({ avatarSource: "outfit", customAvatarAsset: "5d0e4f1a.png" }),
+    { avatarSource: "outfit", customAvatarAsset: "" })
 })

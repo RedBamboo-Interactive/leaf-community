@@ -12,7 +12,7 @@ import {
   SettingRow,
   Switch,
 } from "@redbamboo/ui"
-import { agentConnectionLabel, avatarNotice, customAvatarPreview, customRelayBadge, isRelaySuspension } from "./agent-row"
+import { agentConnectionLabel, avatarNotice, customAvatarPreview, customRelayBadge, isRelaySuspension, removeCustomAvatar } from "./agent-row"
 
 type Settings = {
   relayBaseUrl: string
@@ -300,7 +300,7 @@ function AgentCard({ agent, customRelay, outfitsAvailable, busy, onChange, onReb
             <div className="flex flex-wrap gap-2">
               <input ref={fileInput} type="file" accept="image/*" className="hidden" aria-label={`Custom image file for ${agent.agentName}`} onChange={(event) => void chooseCustomImage(event.target.files?.[0])} />
               <Button size="sm" variant="outline" disabled={busy || uploading} onClick={() => fileInput.current?.click()}>{uploading ? <i className="ph-bold ph-spinner animate-spin text-xs" /> : <i className="ph-bold ph-upload-simple text-xs" />}{customPreview ? "Replace image…" : "Upload image…"}</Button>
-              {customPreview && <Button size="sm" variant="ghost" disabled={busy || uploading} className="text-text-muted" onClick={() => set("customAvatarAsset", "")}>Remove</Button>}
+              {customPreview && <Button size="sm" variant="ghost" disabled={busy || uploading} className="text-text-muted" onClick={() => onChange(removeCustomAvatar)}>Remove</Button>}
             </div>
             <Input className="h-8 w-full text-xs" placeholder="Or paste an existing /api/assets/… image URL" aria-label={`Custom image Asset for ${agent.agentName}`} value={agent.customAvatarAsset ?? ""} onChange={(event) => set("customAvatarAsset", event.target.value)} />
             {uploadError && <p className="text-[11px] text-destructive">{uploadError}</p>}
