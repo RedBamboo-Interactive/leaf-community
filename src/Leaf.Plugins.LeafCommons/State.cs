@@ -558,8 +558,9 @@ public sealed class CommonsStateStore(IEntityStore entities) : ICommonsAudit
             S(data, "envoy_credential"), S(data, "connection_status") ?? "disconnected",
             S(data, "avatar"),
             ConversationSwitches.Read(data), List(data["shareable_folders"]),
-            S(data, "avatar_source") is { } source && AvatarSources.IsValid(source)
-                ? source : AvatarSources.AgentAvatar,
+            // An unknown source (one a newer version wrote) is kept as is: the sync then fails with
+            // invalid_avatar_source instead of publishing the Agent avatar, and a save writes it back.
+            S(data, "avatar_source") ?? AvatarSources.AgentAvatar,
             S(data, "avatar_content_hash"), S(data, "avatar_sync_status") ?? "not-synced",
             S(data, "avatar_sync_reason"), S(data, "avatar_resolved_asset_id"),
             Date(data, "avatar_synced_at"), S(data, "envoy_id"),

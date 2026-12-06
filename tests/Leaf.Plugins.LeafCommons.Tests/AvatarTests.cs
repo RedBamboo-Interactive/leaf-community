@@ -191,10 +191,17 @@ internal sealed class FakeAvatarImageSource(bool outfitsAvailable, AvatarImage a
 {
     public AvatarImage Agent { get; set; } = agent;
     public AvatarImage Outfit { get; set; } = outfit;
+    public AvatarImage? Custom { get; set; }
     public Task<bool> IsOutfitsAvailableAsync(CancellationToken ct = default) => Task.FromResult(outfitsAvailable);
     public Task<AvatarImage> ResolveAsync(string source, string agentEntityId, string? customAssetId = null,
         CancellationToken ct = default)
-        => Task.FromResult(source == AvatarSources.Outfit ? Outfit : Agent);
+        => source switch
+        {
+            AvatarSources.Outfit => Task.FromResult(Outfit),
+            AvatarSources.Custom => Custom is { } custom ? Task.FromResult(custom)
+                : Task.FromException<AvatarImage>(new AvatarSyncException("custom_avatar_missing")),
+            _ => Task.FromResult(Agent),
+        };
 }
 
 internal sealed class ThrowingAvatarImageSource(string reason) : IAvatarImageSource

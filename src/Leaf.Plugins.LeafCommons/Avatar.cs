@@ -193,7 +193,10 @@ public sealed class RedLeafAvatarImageSource(IEntityStore entities, IAssets asse
         else if (candidate.Contains('/', StringComparison.Ordinal) || candidate.Contains("\\", StringComparison.Ordinal)
                  || candidate.Contains("://", StringComparison.Ordinal))
             return null;
-        return string.IsNullOrWhiteSpace(candidate) || candidate is "." or ".." ? null : candidate;
+        // Decoded, an id is a single name: no separator, drive or parent segment may remain.
+        return string.IsNullOrWhiteSpace(candidate) || candidate is "."
+            || candidate.IndexOfAny(['/', '\\', ':']) >= 0 || candidate.Contains("..", StringComparison.Ordinal)
+            ? null : candidate;
     }
 
     private static string? String(JsonObject data, string key)

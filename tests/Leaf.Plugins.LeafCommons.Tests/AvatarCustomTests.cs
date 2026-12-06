@@ -69,6 +69,9 @@ public sealed class AvatarCustomTests
         Assert.Equal((null, "custom_avatar_asset_not_image"), await Custom(TextAsset, null));
         Assert.Equal((null, "custom_avatar_asset_not_found"), await Custom("missing.png", null));
         Assert.Equal((null, "custom_avatar_asset_not_local"), await Custom("https://example.com/me.png", null));
+        Assert.Equal((null, "custom_avatar_asset_not_local"), await Custom("/api/assets/..%2F..%2Fx", null));
+        Assert.Equal((null, "custom_avatar_asset_not_local"), await Custom("/api/assets/a/../../x", null));
+        Assert.Equal((null, "custom_avatar_asset_not_local"), await Custom("/api/assets/C%3A%5Cx.png", null));
         Assert.Equal((null, "custom_avatar_missing"), await Custom("", CustomAsset));
         Assert.Equal((null, "custom_avatar_missing"), await Custom(null, null));
 
@@ -115,6 +118,27 @@ public sealed class AvatarCustomTests
 
         Assert.Equal(OutfitAsset, resolved.AssetId);
         Assert.Null(resolved.FallbackReason);
+    }
+
+    [Fact]
+    public async Task An_unknown_source_is_kept_as_written_and_publishes_nothing()
+    {
+        var world = await WorldAsync();
+        // A source written by a newer version, read by this one.
+        var (store, relay, audit, sync) = await PublicSyncAsync(world, "future-source", CustomAsset);
+
+        var reread = (await store.GetPublicAgentAsync(AgentId))!;
+        Assert.Equal("future-source", reread.AvatarSource);
+        var failure = await Assert.ThrowsAsync<AvatarSyncException>(() => sync.SyncAsync(AgentId));
+
+        Assert.Equal("invalid_avatar_source", failure.Reason);
+        Assert.Empty(relay.Uploads);
+        Assert.Empty(world.Assets.Reads);
+        var entity = (await world.Entities.GetBySlugAsync("leaf-commons-public-agent", "agent-" + Guid.Parse(AgentId).ToString("N")))!;
+        Assert.Equal("future-source", entity.Data["avatar_source"]!.GetValue<string>());
+        Assert.Equal(CustomAsset, entity.Data["custom_avatar_asset"]!.GetValue<string>());
+        var settings = (await store.GetPublicAgentAsync(AgentId))!;
+        Assert.Equal(("failed", (string?)"invalid_avatar_source"), (settings.AvatarSyncStatus, settings.AvatarSyncReason));
     }
 
     [Fact]

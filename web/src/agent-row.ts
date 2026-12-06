@@ -53,6 +53,10 @@ export function customRelayBadge(overrideActive: boolean): string | null {
 export function customAvatarPreview(value?: string | null): string | null {
   const trimmed = value?.trim()
   if (!trimmed) return null
-  if (trimmed.startsWith("/api/assets/")) return trimmed
-  return /[\/\\:]/.test(trimmed) ? null : `/api/assets/${encodeURIComponent(trimmed)}`
+  let id = trimmed
+  if (trimmed.startsWith("/api/assets/")) {
+    try { id = decodeURIComponent(trimmed.slice("/api/assets/".length)) } catch { return null }
+  }
+  // As the server reads it: one decoded name, without separator, drive or parent segment.
+  return !id || /[\/\\:]/.test(id) || id.includes("..") ? null : `/api/assets/${encodeURIComponent(id)}`
 }
