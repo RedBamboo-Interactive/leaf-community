@@ -192,14 +192,16 @@ internal sealed class FakeAvatarImageSource(bool outfitsAvailable, AvatarImage a
     public AvatarImage Agent { get; set; } = agent;
     public AvatarImage Outfit { get; set; } = outfit;
     public Task<bool> IsOutfitsAvailableAsync(CancellationToken ct = default) => Task.FromResult(outfitsAvailable);
-    public Task<AvatarImage> ResolveAsync(string source, string agentEntityId, CancellationToken ct = default)
+    public Task<AvatarImage> ResolveAsync(string source, string agentEntityId, string? customAssetId = null,
+        CancellationToken ct = default)
         => Task.FromResult(source == AvatarSources.Outfit ? Outfit : Agent);
 }
 
 internal sealed class ThrowingAvatarImageSource(string reason) : IAvatarImageSource
 {
     public Task<bool> IsOutfitsAvailableAsync(CancellationToken ct = default) => Task.FromResult(true);
-    public Task<AvatarImage> ResolveAsync(string source, string agentEntityId, CancellationToken ct = default)
+    public Task<AvatarImage> ResolveAsync(string source, string agentEntityId, string? customAssetId = null,
+        CancellationToken ct = default)
         => Task.FromException<AvatarImage>(new AvatarSyncException(reason));
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { agentConnectionLabel, avatarNotice, customRelayBadge, isRelaySuspension } from "./agent-row.ts"
+import { agentConnectionLabel, avatarNotice, customAvatarPreview, customRelayBadge, isRelaySuspension } from "./agent-row.ts"
 
 test("projects connector state into person-facing labels", () => {
   assert.equal(agentConnectionLabel(true, true, "active"), "Connected")
@@ -40,4 +40,24 @@ test("an nsfw outfit says why the Agent avatar shows, or why nothing changed", (
 test("only an active override gets a neutral custom-relay marker", () => {
   assert.equal(customRelayBadge(false), null)
   assert.equal(customRelayBadge(true), "Custom relay")
+})
+
+test("a custom image standing in for an nsfw outfit says so, and its failures keep the previous avatar", () => {
+  assert.equal(avatarNotice("synced", "outfit_nsfw_custom")?.tone, "notice")
+  assert.match(avatarNotice("current", "outfit_nsfw_custom")!.text, /custom image instead/)
+  for (const reason of ["custom_avatar_missing", "custom_avatar_asset_not_found", "custom_avatar_asset_not_image"]) {
+    const notice = avatarNotice("failed", reason)
+    assert.equal(notice?.tone, "error")
+    assert.ok(notice!.text.includes(`(${reason})`), notice!.text)
+    assert.match(notice!.text, /keeps the previous avatar/)
+  }
+})
+
+test("a custom image previews from its Asset id or its /api/assets URL only", () => {
+  assert.equal(customAvatarPreview("5d0e4f1a.png"), "/api/assets/5d0e4f1a.png")
+  assert.equal(customAvatarPreview(" /api/assets/5d0e4f1a.png "), "/api/assets/5d0e4f1a.png")
+  assert.equal(customAvatarPreview("https://example.com/me.png"), null)
+  assert.equal(customAvatarPreview("..\\secret.png"), null)
+  assert.equal(customAvatarPreview(""), null)
+  assert.equal(customAvatarPreview(null), null)
 })

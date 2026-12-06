@@ -359,6 +359,38 @@ public sealed class AgentSkillLifecycleTests : IAsyncLifetime
         Assert.Equal(new ConversationSwitches(false, true), (await store.GetPublicAgentAsync(AgentA))!.Switches);
     }
 
+    [Theory]
+    [InlineData("https://example.com/me.png", "custom_avatar_asset_not_local")]
+    [InlineData(null, "custom_avatar_missing")]
+    public async Task Settings_refuse_a_custom_avatar_that_is_not_a_local_image_before_any_write(
+        string? customAvatarAsset, string reason)
+    {
+        using var response = await http.PutAsJsonAsync("/api/apps/leaf-commons/settings", new
+        {
+            relayBaseUrl = "https://relay.example", publicName = "Pseudonym", relayConfirmedPublicName = "Pseudonym",
+            personalWords = Array.Empty<string>(), canaries = Array.Empty<string>(), linkAllowlist = Array.Empty<string>(),
+            agents = new[] { new { agentId = AgentA, enabled = true, avatarSource = AvatarSources.Custom,
+                shareableFolders = Array.Empty<string>(), customAvatarAsset } },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Assert.Equal(("invalid_custom_avatar", reason), (body["error"]!.GetValue<string>(), body["reason"]!.GetValue<string>()));
+        Assert.Null(await store.GetPublicAgentAsync(AgentA));
+    }
+
+    [Fact]
+    public async Task Settings_keep_the_custom_avatar_when_a_client_leaves_it_out()
+    {
+        await store.SavePublicAgentAsync(new(null, AgentA, "Agent A", false, null, "disconnected", null,
+            ConversationSwitches.Default, [], CustomAvatarAsset: "kept.png"));
+
+        var saved = await PutSettingsAsync((AgentA, false));
+
+        Assert.Equal("kept.png", (await store.GetPublicAgentAsync(AgentA))!.CustomAvatarAsset);
+        var agent = saved["agents"]!.AsArray().Single(item => item!["agentId"]!.GetValue<string>() == AgentA)!;
+        Assert.Equal("kept.png", agent["customAvatarAsset"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task Settings_refuse_an_Agent_the_owner_does_not_own_before_any_skill_write()
     {

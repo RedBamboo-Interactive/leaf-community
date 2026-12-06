@@ -34,6 +34,10 @@ export type AvatarNotice = { tone: "notice" | "error"; text: string }
 
 /** What the Agent row says about its public avatar, if anything. */
 export function avatarNotice(status: string, reason?: string | null): AvatarNotice | null {
+  if (reason === "outfit_nsfw_custom" && status !== "failed")
+    return { tone: "notice", text: "The current outfit is marked nsfw, so it is not shared. Discord shows your custom image instead." }
+  if (status === "failed" && reason?.startsWith("custom_avatar"))
+    return { tone: "error", text: `The custom image could not be published (${reason}). Discord keeps the previous avatar.` }
   if (reason === "outfit_nsfw") return status === "failed"
     ? { tone: "error", text: "The current outfit is marked nsfw, so it is not shared, and there is no Agent avatar to show instead. Discord keeps the previous avatar." }
     : { tone: "notice", text: "The current outfit is marked nsfw, so it is not shared. Discord shows the Agent avatar instead." }
@@ -43,4 +47,12 @@ export function avatarNotice(status: string, reason?: string | null): AvatarNoti
 
 export function customRelayBadge(overrideActive: boolean): string | null {
   return overrideActive ? "Custom relay" : null
+}
+
+/** The preview URL of a custom image saved as an Asset id or chosen as a /api/assets/… URL. */
+export function customAvatarPreview(value?: string | null): string | null {
+  const trimmed = value?.trim()
+  if (!trimmed) return null
+  if (trimmed.startsWith("/api/assets/")) return trimmed
+  return /[\/\\:]/.test(trimmed) ? null : `/api/assets/${encodeURIComponent(trimmed)}`
 }

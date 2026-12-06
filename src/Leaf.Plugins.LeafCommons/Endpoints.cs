@@ -6,10 +6,12 @@ using Leaf.Sdk.Services;
 
 namespace Leaf.Plugins.LeafCommons;
 
-/// <summary>An owner's settings for one Agent. A switch left out keeps its saved value.</summary>
+/// <summary>An owner's settings for one Agent. A switch left out keeps its saved value, and so does
+/// <see cref="CustomAvatarAsset"/> (an Asset id or <c>/api/assets/…</c> URL; empty clears it).</summary>
 public sealed record PublicAgentUpdate(
     string AgentId, bool Enabled, string AvatarSource, string[] ShareableFolders,
-    bool RestrictedMode = false, bool? AnswersWhenSpokenTo = null, bool? StartsConversations = null);
+    bool RestrictedMode = false, bool? AnswersWhenSpokenTo = null, bool? StartsConversations = null,
+    string? CustomAvatarAsset = null);
 
 public sealed record SettingsUpdate(
     string? RelayBaseUrl, string PublicName, string[] PersonalWords, string[] Canaries,
@@ -50,12 +52,20 @@ public static class CommonsEndpoints
             var ownerId = ResolveOwnerUserId(auth, configuration.Owner, update.OwnerUserId);
             var owned = (await directory.ListAsync(ownerId, ct)).ToDictionary(
                 agent => agent.AgentEntityId, StringComparer.OrdinalIgnoreCase);
+            var customAssets = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
             foreach (var requested in update.Agents)
             {
                 if (!owned.ContainsKey(requested.AgentId))
                     return Results.BadRequest(new { error = "agent_not_owned", agentId = requested.AgentId });
                 if (await AvatarSources.ValidateAsync(requested.AvatarSource, avatarImages, ct) is { } error)
                     return Results.BadRequest(new { error, agentId = requested.AgentId });
+                var stored = await store.GetPublicAgentAsync(requested.AgentId, ct);
+                var custom = await AvatarSources.ResolveCustomAssetAsync(requested.CustomAvatarAsset,
+                    stored?.CustomAvatarAsset, requested.AvatarSource, requested.AgentId, avatarImages, ct);
+                if (custom.Error is { } customError)
+                    return Results.BadRequest(new { error = "invalid_custom_avatar", reason = customError,
+                        agentId = requested.AgentId });
+                customAssets[requested.AgentId] = custom.AssetId;
             }
 
             var owner = await store.SaveOwnerSettingsAsync(configuration.Owner with
@@ -147,7 +157,9 @@ public static class CommonsEndpoints
                     if (await coordinator.AssignSkillAsync(requested.AgentId, add: false, ct) is { } removed)
                         assignments.Add(removed);
                 }
-                var avatarChanged = current.AvatarSource != requested.AvatarSource;
+                var customAsset = customAssets[requested.AgentId];
+                var avatarChanged = current.AvatarSource != requested.AvatarSource
+                    || !string.Equals(current.CustomAvatarAsset, customAsset, StringComparison.Ordinal);
                 var saved = await store.SavePublicAgentAsync(current with
                 {
                     Enabled = enable, AgentName = live.Name,
@@ -156,6 +168,7 @@ public static class CommonsEndpoints
                     ShareableFolders = requested.ShareableFolders,
                     RestrictedMode = requested.RestrictedMode,
                     AvatarSource = requested.AvatarSource,
+                    CustomAvatarAsset = customAsset,
                     AvatarContentHash = avatarChanged ? null : current.AvatarContentHash,
                     AvatarSyncStatus = avatarChanged ? "pending" : current.AvatarSyncStatus,
                     AvatarSyncReason = avatarChanged ? null : current.AvatarSyncReason,
@@ -448,6 +461,7 @@ public static class CommonsEndpoints
                     connectionStatus = value?.ConnectionStatus ?? "not-public",
                     persona = $"{agent.Name} \u00b7 {configuration.Owner.PublicName}",
                     avatarSource = value?.AvatarSource ?? AvatarSources.AgentAvatar,
+                    customAvatarAsset = value?.CustomAvatarAsset,
                     avatarSyncStatus = value?.AvatarSyncStatus ?? "not-synced",
                     avatarSyncReason = value?.AvatarSyncReason,
                     answersWhenSpokenTo = (value?.Switches ?? ConversationSwitches.Default).AnswersWhenSpokenTo,
