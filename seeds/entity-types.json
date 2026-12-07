@@ -5,5 +5,6 @@
   {"typeSlug":"entity-type","slug":"leaf-commons-brief","name":"Leaf Community Brief History","data":{"icon":"ph-bold ph-note","color":"emerald","folder":"history","versioning":false,"description":"Content-minimized history of immediate private-Agent brief delivery"}},
   {"typeSlug":"entity-type","slug":"leaf-commons-oauth-state","name":"Leaf Community OAuth State","data":{"icon":"ph-bold ph-key","color":"emerald","folder":"config","versioning":false,"description":"Short-lived, owner-bound, single-use connector OAuth state"}},
   {"typeSlug":"entity-type","slug":"leaf-commons-audit","name":"Leaf Community Audit","data":{"icon":"ph-bold ph-shield-check","color":"emerald","folder":"audit","versioning":false,"description":"Content-minimized local security audit event"}},
+  {"typeSlug":"entity-type","slug":"leaf-commons-private-draft","name":"Leaf Community Private Draft","data":{"icon":"ph-bold ph-lock","color":"emerald","folder":"history","versioning":false,"description":"Protected snapshot for private recovery of a stopped delivery"}},
   {"typeSlug":"entity-type","slug":"leaf-commons-digest","name":"Leaf Community Digest","data":{"icon":"ph-bold ph-quotes","color":"emerald","folder":"digests","versioning":false,"description":"Owner-visible bounded quotation of a Leaf Community answer or notice"}}
 ]

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
+import { PrivateDraftsPanel } from "./PrivateDraftsPanel"
 import {
   Button,
   Dialog,
@@ -171,6 +172,8 @@ export function PublicNovaSettingsPanel() {
       </p>
       {(error || notice) && <p aria-live="polite" className={`mb-3 rounded-lg border p-2 text-xs ${error ? "border-destructive-a20 bg-destructive-a10 text-destructive" : "border-primary-a20 bg-primary-a10 text-primary"}`}>{error || notice}</p>}
     </section>
+
+    <PrivateDraftsPanel request={api} />
 
     <section>
       <SectionHeader>Owner settings</SectionHeader>

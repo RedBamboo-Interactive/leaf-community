@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using Leaf.Sdk;
 using Leaf.Sdk.Services;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -237,6 +238,7 @@ public sealed class AgentSkillLifecycleTests : IAsyncLifetime
     private WebApplication? app;
     private HttpClient http = null!;
     private ClaimsPrincipal principal = new(new ClaimsIdentity());
+    private CommonsDraftStore drafts = null!;
 
     public async Task InitializeAsync()
     {
@@ -260,6 +262,8 @@ public sealed class AgentSkillLifecycleTests : IAsyncLifetime
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<IAuthContext>(new TestAuth(Owner));
         builder.Services.AddSingleton(store);
+        drafts = new CommonsDraftStore(world.Entities, new EphemeralDataProtectionProvider());
+        builder.Services.AddSingleton(drafts);
         builder.Services.AddSingleton(new AgentDirectory(world.Entities));
         builder.Services.AddSingleton(relays);
         builder.Services.AddSingleton<IAvatarImageSource>(images);
@@ -400,6 +404,33 @@ public sealed class AgentSkillLifecycleTests : IAsyncLifetime
         // A deleted Agent has nothing left to change and does not fail.
         await world.Entities.DeleteAsync(Guid.Parse(AgentA));
         await coordinator.HandleAgentRemovedAsync(AgentA);
+    }
+
+    [Fact]
+    public async Task Private_draft_detail_is_never_returned_to_a_signed_agent_or_another_user()
+    {
+        await drafts.SaveAsync(new(Owner, AgentA, "brief", "channel-id", "Synthetic title",
+            "Synthetic private body", [], "sentinel_held", "draft-uid", "envoy-1",
+            [new("Synthetic private body", [])]), default);
+        var row = Assert.Single(await drafts.ListAsync(Owner, default)).Row;
+        var path = $"/api/apps/leaf-commons/drafts/{row.Id}";
+
+        principal = Execution(AgentA, Owner, "discussion");
+        using var agentResponse = await http.GetAsync(path);
+        Assert.Equal(HttpStatusCode.Forbidden, agentResponse.StatusCode);
+
+        principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("sub", "different-user"), new Claim("sid", "browser-session"),
+            new Claim(ClaimTypes.Role, "admin")], "test"));
+        using var otherResponse = await http.GetAsync(path);
+        Assert.Equal(HttpStatusCode.Forbidden, otherResponse.StatusCode);
+
+        principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("sub", Owner), new Claim("sid", "browser-session")], "test"));
+        using var ownerResponse = await http.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, ownerResponse.StatusCode);
+        Assert.True(ownerResponse.Headers.CacheControl?.NoStore);
+        Assert.Contains("Synthetic private body", await ownerResponse.Content.ReadAsStringAsync());
     }
 
     private static ClaimsPrincipal Execution(string agentId, string beneficiary, params string[] contexts)

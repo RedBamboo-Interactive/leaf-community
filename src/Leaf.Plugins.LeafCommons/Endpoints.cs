@@ -21,6 +21,7 @@ public static class CommonsEndpoints
     public static void Map(RouteGroupBuilder group)
     {
         group.AddEndpointFilter(async (context, next) => { context.HttpContext.Response.Headers.CacheControl = "private, no-store"; return await next(context); });
+        CommonsDraftEndpoints.Map(group);
         group.MapGet("/settings", async (IAuthContext auth, CommonsStateStore store,
             AgentDirectory directory, PublicAgentAvatarSync avatars, CancellationToken ct) =>
         {

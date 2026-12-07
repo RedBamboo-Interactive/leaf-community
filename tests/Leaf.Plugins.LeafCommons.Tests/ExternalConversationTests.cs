@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Leaf.Sdk.Services;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.AspNetCore.DataProtection;
 using Xunit;
 
 namespace Leaf.Plugins.LeafCommons.Tests;
@@ -578,7 +579,7 @@ public sealed partial class ExternalConversationTests : IDisposable
             new OutboundFilter(new SecretScanner()),
             new CommonsDigestSink(fixture.State, new DigestFormatter(), fixture.State), fixture.State,
             [fixture.Provider], NullLogger<PublicAgentConversationCoordinator>.Instance,
-            new CommonsOutboundReview(fixture.Sentinel))
+            new CommonsOutboundReview(fixture.Sentinel), drafts: fixture.Drafts)
         {
             OutboundRetryDelay = _ => TimeSpan.Zero,
         };
@@ -628,7 +629,8 @@ public sealed partial class ExternalConversationTests : IDisposable
         string? rejectFirstPost = null, IAssets? assets = null, HttpMessageHandler? cdn = null,
         bool noSentinel = false, string relayBaseUrl = "https://relay.example", string credential = "credential",
         HttpMessageHandler? liveRelay = null, KernelBoundSentinel? kernel = null,
-        Microsoft.AspNetCore.Http.IHttpContextAccessor? requests = null, string ownerUserId = "owner-1")
+        Microsoft.AspNetCore.Http.IHttpContextAccessor? requests = null, string ownerUserId = "owner-1",
+        bool captureDrafts = false)
     {
         var entities = new MemoryEntityStore();
         entities.Seed(Guid.NewGuid(), "quality-mode", "Deep Codex", "deep-codex",
@@ -649,6 +651,7 @@ public sealed partial class ExternalConversationTests : IDisposable
         var provider = new FakeExternalProvider();
         var digest = new CommonsDigestSink(state, new DigestFormatter(), state);
         var sentinel = kernel?.Inner ?? new TestSentinel();
+        var drafts = captureDrafts ? new CommonsDraftStore(entities, new EphemeralDataProtectionProvider()) : null;
         var coordinator = new PublicAgentConversationCoordinator(
             new CommonsExternalConversationStore(entities), state,
             new CommonsRuntimeOptionsResolver(entities),
@@ -658,13 +661,13 @@ public sealed partial class ExternalConversationTests : IDisposable
             noSentinel ? CommonsOutboundReview.Unavailable
                 : new CommonsOutboundReview((IUntrustedContentReview?)kernel ?? sentinel, entities: entities, requests: requests),
             cdn is null || assets is null ? null : new CommonsInboundImages(new FixedHttpClientFactory(cdn), assets, state),
-            assets)
+            assets, drafts)
         {
             OutboundRetryDelay = _ => TimeSpan.Zero,
         };
         coordinator.Start();
         await coordinator.WhenIdleAsync();
-        return new(entities, state, owner, agent, relay, provider, coordinator, sentinel);
+        return new(entities, state, owner, agent, relay, provider, coordinator, sentinel, drafts);
     }
 
     private static EnvoyRunRequest Request(string id, string content) => new(
@@ -756,7 +759,8 @@ public sealed partial class ExternalConversationTests : IDisposable
         MultiAgentRelayHandler Relay,
         FakeExternalProvider Provider,
         PublicAgentConversationCoordinator Coordinator,
-        TestSentinel Sentinel);
+        TestSentinel Sentinel,
+        CommonsDraftStore? Drafts);
 
     private sealed class FakeExternalProvider : IExternalAgentConversationProvider
     {

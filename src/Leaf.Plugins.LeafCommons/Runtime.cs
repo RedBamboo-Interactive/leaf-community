@@ -19,7 +19,8 @@ public sealed class PublicAgentRuntime(
     CommonsStateStore state,
     IDigestSink digests,
     PublicAgentConversationCoordinator? conversations = null,
-    CommonsOutboundReview? outboundReview = null)
+    CommonsOutboundReview? outboundReview = null,
+    CommonsDraftStore? drafts = null)
 {
     private readonly CommonsOutboundReview review = outboundReview ?? CommonsOutboundReview.Unavailable;
 
@@ -176,6 +177,18 @@ public sealed class PublicAgentRuntime(
             ("available", !verdict.Unavailable), ("risk", verdict.Review["risk"]?.GetValue<string>()),
             ("signals", verdict.Review["signals"]?.DeepClone()),
             ("job_id", verdict.Review["job_id"]?.GetValue<string>())), ct);
+        async Task RetainDraftAsync(string reason)
+        {
+            if (drafts is null || string.IsNullOrWhiteSpace(configuration.Owner.OwnerUserId)) return;
+            await drafts.SaveAsync(new(configuration.Owner.OwnerUserId, agent.AgentEntityId, "brief",
+                channelId, brief.Title, brief.Content, addresses, reason, dispatchId.ToString("N"),
+                agent.EnvoyId, [new(brief.Content, [])], Review: verdict.Review,
+                ConnectionStamp: CommonsDraft.Connection(configuration.Owner, agent),
+                OwnerRequested: brief.OwnerRequested), ct);
+        }
+
+        if (!verdict.Allowed)
+            await RetainDraftAsync(verdict.Unavailable ? "sentinel_unavailable" : "sentinel_held");
         if (!verdict.Allowed && !verdict.Unavailable)
             // Owner-only: the reason and the held text. The Agent's result stays a bare
             // sentinel_held, so a held brief cannot be reworded until it passes.
@@ -191,6 +204,7 @@ public sealed class PublicAgentRuntime(
         await state.RecordAsync("relay_post", Metadata(agent.AgentEntityId,
             ("dispatchId", dispatchId), ("accepted", posted.Accepted), ("code", posted.Code),
             ("messageId", posted.MessageId), ("threadId", posted.ThreadId)), ct);
+        if (!posted.Accepted) await RetainDraftAsync(posted.Code ?? "relay_rejected");
         return posted.Accepted
             ? await FinishBriefAsync(brief, agent.AgentEntityId, "posted", posted.MessageId,
                 null, dispatchId, ct)

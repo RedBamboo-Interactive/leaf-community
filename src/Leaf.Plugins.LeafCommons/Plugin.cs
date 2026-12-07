@@ -1,6 +1,7 @@
 using System.Reflection;
 using Leaf.Sdk;
 using Leaf.Sdk.Services;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -56,6 +57,10 @@ public sealed class LeafCommonsPlugin : ILeafPlugin
             sp.GetRequiredService<IHttpClientFactory>(),
             sp.GetRequiredService<IAssets>(), sp.GetRequiredService<ICommonsAudit>(),
             sp.GetService<Microsoft.Extensions.Logging.ILogger<CommonsInboundImages>>()));
+        services.AddSingleton(sp => new CommonsDraftStore(
+            sp.GetRequiredKeyedService<IEntityStore>(PluginId),
+            sp.GetRequiredService<IDataProtectionProvider>()));
+        services.AddSingleton<CommonsDraftDelivery>();
         services.AddSingleton<PublicAgentConversationCoordinator>();
         services.AddSingleton<PublicAgentThreads>();
         services.AddSingleton(sp => new CommonsNovaContextExtension(

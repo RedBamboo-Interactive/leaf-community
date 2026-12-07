@@ -52,6 +52,8 @@
   {"parentType":"leaf-commons-brief","slug":"reason","name":"Reason","fieldType":"string","sortOrder":5},
   {"parentType":"leaf-commons-brief","slug":"created_at","name":"Created at","fieldType":"string","sortOrder":6},
   {"parentType":"leaf-commons-brief","slug":"agent_entity_id","name":"Agent entity ID","fieldType":"string","sortOrder":7},
+  {"parentType":"leaf-commons-private-draft","slug":"protected_draft","name":"Protected Draft","fieldType":"secret","sortOrder":0,"displayHints":"{\"secretVisibility\":\"internal\"}"},
+  {"parentType":"leaf-commons-private-draft","slug":"owner_key","name":"Owner key","fieldType":"string","sortOrder":1},
   {"parentType":"leaf-commons-oauth-state","slug":"owner_id","name":"Owner","fieldType":"string","sortOrder":0},
   {"parentType":"leaf-commons-oauth-state","slug":"expires_at","name":"Expires at","fieldType":"string","sortOrder":1},
   {"parentType":"leaf-commons-oauth-state","slug":"consumed","name":"Consumed","fieldType":"boolean","sortOrder":2},

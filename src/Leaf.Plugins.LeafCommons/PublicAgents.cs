@@ -103,6 +103,10 @@ public sealed class RelayClientFactory(IHttpClientFactory clients, CommonsStateS
         return (new Uri(CommonsRelayDefaults.EffectiveBaseUrl(configuration.Owner.RelayBaseUrl)), agent?.Credential);
     });
 
+    internal RelayHttpClient ForSnapshot(CommonsOwnerSettings owner, PublicAgentSettings agent)
+        => new(clients.CreateClient("commons-relay"), _ => Task.FromResult(
+            (new Uri(CommonsRelayDefaults.EffectiveBaseUrl(owner.RelayBaseUrl)), agent.Credential)));
+
     public RelayHttpClient ForEnrollment(string agentEntityId) => new(clients.CreateClient("commons-relay"), async ct =>
     {
         var owner = await state.GetOwnerSettingsAsync(ct).ConfigureAwait(false);

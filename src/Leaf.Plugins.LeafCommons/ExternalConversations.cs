@@ -227,7 +227,8 @@ public sealed class PublicAgentConversationCoordinator(
     ILogger<PublicAgentConversationCoordinator> logger,
     CommonsOutboundReview? outboundReview = null,
     CommonsInboundImages? inboundImages = null,
-    IAssets? assets = null) : IDisposable
+    IAssets? assets = null,
+    CommonsDraftStore? drafts = null) : IDisposable
 {
     private const int MaximumSettledText = 32_000;
     /// <summary>Unavailable outbound reviews are asked this many times before the reply is withheld.</summary>
@@ -497,6 +498,14 @@ public sealed class PublicAgentConversationCoordinator(
         string agentEntityId, string threadRef, CancellationToken ct = default)
         => (await conversations.FindAsync(agentEntityId, threadRef, ct))?.SessionId;
 
+    internal async Task<T> UnderBindingGateAsync<T>(string bindingId, Func<Task<T>> action, CancellationToken ct)
+    {
+        var gate = gates.GetOrAdd(bindingId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try { return await action(); }
+        finally { gate.Release(); }
+    }
+
     public async Task<CommonsExternalConversation?> ClearAsync(
         string agentEntityId, string threadRef, CancellationToken ct = default)
     {
@@ -742,6 +751,32 @@ public sealed class PublicAgentConversationCoordinator(
             return (null, null);
         }
 
+        var chunks = CommonsMessageChunker.Split(content,
+            CommonsConversations.InTextChannel(record.ThreadRef) ? 1_850 : 2_000);
+        if (chunks.Count == 0) chunks = [""];
+        var draftAssets = images.Select(image => new CommonsDraftAsset(
+            image.AssetId, CommonsImages.Caption(image.Description))).ToArray();
+        var parts = chunks.Select((chunk, index) =>
+            new CommonsDraftPart(chunk, index == chunks.Count - 1 ? draftAssets : [])).ToArray();
+
+        async Task RetainDraftAsync(string reason, JsonObject verdict)
+        {
+            if (drafts is null || string.IsNullOrWhiteSpace(configuration.Owner.OwnerUserId)) return;
+            for (var index = 0; assets is not null && index < draftAssets.Length; index++)
+            {
+                var asset = draftAssets[index];
+                if (asset.Sha256 is not null) continue;
+                var file = await assets.ReadAsync(asset.AssetId, ct);
+                if (file is not null && file.Bytes.Length <= CommonsImages.MaxImageBytes
+                    && CommonsImages.Sniff(file.Bytes) is not null)
+                    draftAssets[index] = asset with { Sha256 = Convert.ToHexString(SHA256.HashData(file.Bytes)) };
+            }
+            await drafts.SaveAsync(new(configuration.Owner.OwnerUserId, agent.AgentEntityId, "reply",
+                record.ThreadRef, null, content, [], reason, message.MessageUid, agent.EnvoyId, parts,
+                record.BindingId, record.Generation, record.SessionId, message.Cursor.Epoch,
+                message.Cursor.Sequence, verdict, CommonsDraft.Connection(configuration.Owner, agent)), ct);
+        }
+
         // A reply waiting on the Sentinel is not asked again early because another turn settled.
         var waiting = string.Equals(record.ReviewWaitUid, message.MessageUid, StringComparison.Ordinal);
         var now = DateTimeOffset.UtcNow;
@@ -785,6 +820,7 @@ public sealed class PublicAgentConversationCoordinator(
         }
         if (!verdict.Allowed)
         {
+            await RetainDraftAsync(verdict.Unavailable ? "sentinel_unavailable" : "sentinel_held", verdict.Review);
             await TryFallbackSafelyAsync(agent, configuration.Owner,
                 new(record.ThreadRef, "ping", "", Addressed: true, Channel: record.Channel),
                 verdict.Unavailable ? "sentinel_unavailable" : "sentinel_held", ct, message.MessageUid,
@@ -806,6 +842,7 @@ public sealed class PublicAgentConversationCoordinator(
                 ? null : CommonsImages.Sniff(file.Bytes);
             if (file is null || mediaType is null)
             {
+                await RetainDraftAsync("image_unreadable", verdict.Review);
                 await TryFallbackSafelyAsync(agent, configuration.Owner,
                     new(record.ThreadRef, "ping", "", Addressed: true, Channel: record.Channel),
                     "image_unreadable", ct, message.MessageUid);
@@ -817,14 +854,11 @@ public sealed class PublicAgentConversationCoordinator(
                     record.ThreadRef, agent.AgentEntityId), ct);
                 return (null, reviewed);
             }
-            outbound.Add(new(file.Bytes, mediaType, CommonsImages.Caption(image.Description)));
+            var index = outbound.Count;
+            draftAssets[index] = draftAssets[index] with { Sha256 = Convert.ToHexString(SHA256.HashData(file.Bytes)) };
+            outbound.Add(new(file.Bytes, mediaType, draftAssets[index].Description));
         }
 
-        // The relay starts a text-channel reply with a "Replying to" line, so those parts leave
-        // room for it under Discord's 2,000 characters.
-        var chunks = CommonsMessageChunker.Split(content,
-            CommonsConversations.InTextChannel(record.ThreadRef) ? 1_850 : 2_000);
-        if (chunks.Count == 0) chunks = [""];
         for (var index = 0; index < chunks.Count; index++)
         {
             // The images travel with the last part of the reply, after the text they illustrate.
@@ -837,8 +871,11 @@ public sealed class PublicAgentConversationCoordinator(
                 ("delivery", "settled-final"), ("message_uid", message.MessageUid),
                 ("chunk", index), ("accepted", posted.Accepted),
                 ("code", posted.Code), ("messageId", posted.MessageId), ("images", attached.Count)), ct);
-            if (!posted.Accepted)
+            if (posted.Accepted)
+                parts[index] = parts[index] with { MessageId = posted.MessageId };
+            else
             {
+                await RetainDraftAsync(posted.Code ?? "relay_rejected", verdict.Review);
                 await TryFallbackSafelyAsync(agent, configuration.Owner,
                     new(record.ThreadRef, "ping", "", Addressed: true,
                         Channel: record.Channel),
