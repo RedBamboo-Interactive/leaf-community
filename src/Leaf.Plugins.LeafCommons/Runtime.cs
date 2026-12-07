@@ -165,10 +165,11 @@ public sealed class PublicAgentRuntime(
                 decision.Rule ?? "filter_blocked", dispatchId, ct);
 
         var relay = relays.For(agent.AgentEntityId);
-        var channelId = await BriefChannelAsync(relay, brief, ct);
-        if (channelId is null)
+        var destination = await BriefChannelAsync(relay, brief, ct);
+        if (destination is null)
             return await FinishBriefAsync(brief, agent.AgentEntityId, "rejected", null,
                 "unknown_channel", dispatchId, ct);
+        var (channelId, channelName) = destination.Value;
         var verdict = await review.ReviewAsync(agent.AgentEntityId, channelId,
             $"{brief.Title}\n\n{brief.Content}" + (addresses.Length > 0 ? $"\n\n[addresses] {string.Join(", ", addresses)}" : ""),
             $"commons-brief:{dispatchId:N}", ct, ownerUserId: configuration.Owner.OwnerUserId);
@@ -184,7 +185,7 @@ public sealed class PublicAgentRuntime(
                 channelId, brief.Title, brief.Content, addresses, reason, dispatchId.ToString("N"),
                 agent.EnvoyId, [new(brief.Content, [])], Review: verdict.Review,
                 ConnectionStamp: CommonsDraft.Connection(configuration.Owner, agent),
-                OwnerRequested: brief.OwnerRequested), ct);
+                OwnerRequested: brief.OwnerRequested, DestinationName: channelName), ct);
         }
 
         if (!verdict.Allowed)
@@ -252,14 +253,17 @@ public sealed class PublicAgentRuntime(
     /// The channel a brief names, by ID or name, else the one its kind suggests: questions go to the
     /// relay's default consult forum, the rest to the first channel whose name fits the kind.
     /// </summary>
-    private static async Task<string?> BriefChannelAsync(RelayHttpClient relay, BriefSubmission brief,
-        CancellationToken ct)
+    private static async Task<(string Id, string? Name)?> BriefChannelAsync(
+        RelayHttpClient relay, BriefSubmission brief, CancellationToken ct)
     {
         var catalog = await relay.GetChannelsAsync(ct);
         var named = brief.Channel?.Trim().TrimStart('#');
         if (!string.IsNullOrEmpty(named))
-            return catalog.Channels.FirstOrDefault(channel => channel.Id == named
-                || string.Equals(channel.Name, named, StringComparison.OrdinalIgnoreCase))?.Id;
+        {
+            var match = catalog.Channels.FirstOrDefault(channel => channel.Id == named
+                || string.Equals(channel.Name, named, StringComparison.OrdinalIgnoreCase));
+            return match is null ? null : (match.Id, match.Name);
+        }
         string[] hints = brief.Kind switch
         {
             "consult" or "open_question" => [],
@@ -267,9 +271,14 @@ public sealed class PublicAgentRuntime(
             "showcase" => ["showcase"],
             _ => ["intro", "general", "général"],
         };
-        return hints.Length == 0 ? catalog.DefaultChannelId : hints.Select(hint => catalog.Channels
-                .FirstOrDefault(channel => channel.Name.Contains(hint, StringComparison.OrdinalIgnoreCase))?.Id)
-            .FirstOrDefault(id => id is not null);
+        if (hints.Length == 0)
+            return catalog.DefaultChannelId is { } defaultId
+                ? (defaultId, catalog.Channels.FirstOrDefault(channel => channel.Id == defaultId)?.Name)
+                : null;
+        var channel = hints.Select(hint => catalog.Channels.FirstOrDefault(candidate =>
+                candidate.Name.Contains(hint, StringComparison.OrdinalIgnoreCase)))
+            .FirstOrDefault(candidate => candidate is not null);
+        return channel is null ? null : (channel.Id, channel.Name);
     }
 }
 

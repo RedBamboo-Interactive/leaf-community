@@ -774,7 +774,8 @@ public sealed class PublicAgentConversationCoordinator(
             await drafts.SaveAsync(new(configuration.Owner.OwnerUserId, agent.AgentEntityId, "reply",
                 record.ThreadRef, null, content, [], reason, message.MessageUid, agent.EnvoyId, parts,
                 record.BindingId, record.Generation, record.SessionId, message.Cursor.Epoch,
-                message.Cursor.Sequence, verdict, CommonsDraft.Connection(configuration.Owner, agent)), ct);
+                message.Cursor.Sequence, verdict, CommonsDraft.Connection(configuration.Owner, agent),
+                DestinationName: record.Channel), ct);
         }
 
         // A reply waiting on the Sentinel is not asked again early because another turn settled.

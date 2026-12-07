@@ -17,7 +17,7 @@ public sealed record CommonsDraft(
     CommonsDraftPart[] Parts, string? BindingId = null, long? Generation = null,
     string? SessionId = null, string? Epoch = null, long? Sequence = null, JsonObject? Review = null,
     string? ConnectionStamp = null, bool OwnerRequested = false, string State = "stopped",
-    CommonsDraftDecision[]? Decisions = null, bool ApprovedForHold = false)
+    CommonsDraftDecision[]? Decisions = null, bool ApprovedForHold = false, string? DestinationName = null)
 {
     internal CommonsDraftDecision? LastDecision => Decisions?.LastOrDefault();
     internal string Version => CommonsStateStore.ContentHash(JsonSerializer.Serialize(new
@@ -161,7 +161,7 @@ internal static class CommonsDraftEndpoints
                 items = rows.Where(item => owned.ContainsKey(item.Draft.AgentId)).Select(item => new
                 {
                     item.Row.Id, item.Row.CreatedAt, item.Draft.Kind, item.Draft.Reason,
-                    item.Draft.Target, item.Draft.State, agentName = owned[item.Draft.AgentId].Name,
+                    item.Draft.Target, item.Draft.DestinationName, item.Draft.State, agentName = owned[item.Draft.AgentId].Name,
                     sentParts = item.Draft.Parts.Count(part => part.MessageId is not null),
                     totalParts = item.Draft.Parts.Length,
                 })

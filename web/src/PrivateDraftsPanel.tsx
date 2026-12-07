@@ -9,6 +9,7 @@ type Draft = {
   createdAt: string
   reason: string
   target: string
+  destinationName?: string
   agentName: string
   sentParts: number
   totalParts: number
@@ -141,8 +142,9 @@ export function PrivateDraftsPanel({ request }: {
       {drafts.map((item) => {
         const draft = selection?.id === item.id ? selection.draft : null
         const sentParts = draft ? draft.parts.filter((part) => part.messageId).length : item.sentParts
+        const destination = item.destinationName ? `#${item.destinationName} (${item.target})` : item.target
         return <li key={item.id} className="rounded-lg border border-overlay-6 p-3 text-xs">
-          <strong>{item.agentName} · Discord {item.target}</strong>
+          <strong>{item.agentName} · Discord {destination}</strong>
           <p>{deliveryStatus(draft?.state ?? item.state, draft?.reason ?? item.reason)}</p>
           <p className="text-text-muted">
             {sentParts} of {item.totalParts} parts confirmed · {new Date(item.createdAt).toLocaleString()}
@@ -174,7 +176,7 @@ export function PrivateDraftsPanel({ request }: {
             {confirmation ? <div>
               <p>{confirmation.action === "discard"
                 ? "Cancel delivery of the remaining parts?"
-                : `Send the remaining parts as ${item.agentName} to Discord ${item.target}?`}</p>
+                : `Send the remaining parts as ${item.agentName} to Discord ${destination}?`}</p>
               <Button size="sm" disabled={busy} onClick={() => void decide(item.id, draft.version, confirmation)}>
                 {labels[confirmation.action]}
               </Button>
