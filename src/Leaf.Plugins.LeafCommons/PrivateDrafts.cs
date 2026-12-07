@@ -19,6 +19,8 @@ public sealed record CommonsDraft(
     string? ConnectionStamp = null, bool OwnerRequested = false, string State = "stopped",
     CommonsDraftDecision[]? Decisions = null, bool ApprovedForHold = false, string? DestinationName = null)
 {
+    internal const string ThreadBriefKind = "thread_brief";
+
     internal CommonsDraftDecision? LastDecision => Decisions?.LastOrDefault();
     internal string Version => CommonsStateStore.ContentHash(JsonSerializer.Serialize(new
     {
@@ -27,15 +29,11 @@ public sealed record CommonsDraft(
         Parts = Parts.Select(part => new { part.Content, part.Assets }),
     }));
 
-    internal string ReviewText
-    {
-        get
-        {
-            if (Kind == "reply") return Content;
-            var addresses = Addresses.Length == 0 ? "" : $"\n\n[addresses] {string.Join(", ", Addresses)}";
-            return $"{Title}\n\n{Content}{addresses}";
-        }
-    }
+    internal string ReviewText => Kind == "reply" ? Content : BriefReviewText(Title, Content, Addresses);
+
+    internal static string BriefReviewText(string? title, string content, string[] addresses)
+        => $"{title}\n\n{content}"
+            + (addresses.Length == 0 ? "" : $"\n\n[addresses] {string.Join(", ", addresses)}");
 
     internal bool CanDiscard => State is "stopped" or "approved";
     internal string? NextAction => State switch
@@ -70,11 +68,8 @@ public sealed class CommonsDraftStore(IEntityStore entities, IDataProtectionProv
 
     internal async Task SaveAsync(CommonsDraft draft, CancellationToken ct)
     {
-        var slug = CommonsStateStore.ContentHash(JsonSerializer.Serialize(new
-        {
-            draft.OwnerId, draft.AgentId, draft.OperationId, draft.BindingId, draft.Generation,
-            draft.SessionId, draft.Epoch, draft.Sequence, draft.Kind
-        }));
+        var slug = DraftSlug(draft.OwnerId, draft.AgentId, draft.OperationId, draft.Kind,
+            draft.BindingId, draft.Generation, draft.SessionId, draft.Epoch, draft.Sequence);
         // Creation is atomic. If reconciliation replays the same stopped operation, retain the
         // original prepared text and receipts instead of replacing them with new observations.
         var created = await entities.CompareExchangeBySlugAsync(EntityType, slug, "Leaf Community draft",
@@ -82,6 +77,22 @@ public sealed class CommonsDraftStore(IEntityStore entities, IDataProtectionProv
         if (created is null && await entities.GetBySlugAsync(EntityType, slug, ct) is null)
             throw new InvalidOperationException("The private draft could not be recorded.");
     }
+
+    internal async Task<CommonsDraft?> FindThreadBriefAsync(
+        string ownerId, string agentId, string operationId, CancellationToken ct)
+    {
+        var slug = DraftSlug(ownerId, agentId, operationId, CommonsDraft.ThreadBriefKind);
+        var row = await entities.GetBySlugAsync(EntityType, slug, ct);
+        return row is null ? null : Read(row, ownerId);
+    }
+
+    private static string DraftSlug(string OwnerId, string AgentId, string OperationId, string Kind,
+        string? BindingId = null, long? Generation = null, string? SessionId = null,
+        string? Epoch = null, long? Sequence = null)
+        => CommonsStateStore.ContentHash(JsonSerializer.Serialize(new
+        {
+            OwnerId, AgentId, OperationId, BindingId, Generation, SessionId, Epoch, Sequence, Kind,
+        }));
 
     internal async Task<IReadOnlyList<(LeafEntity Row, CommonsDraft Draft)>> ListAsync(
         string ownerId, CancellationToken ct)
@@ -162,6 +173,7 @@ internal static class CommonsDraftEndpoints
                 {
                     item.Row.Id, item.Row.CreatedAt, item.Draft.Kind, item.Draft.Reason,
                     item.Draft.Target, item.Draft.DestinationName, item.Draft.State, agentName = owned[item.Draft.AgentId].Name,
+                    existingThread = item.Draft.Kind == CommonsDraft.ThreadBriefKind,
                     sentParts = item.Draft.Parts.Count(part => part.MessageId is not null),
                     totalParts = item.Draft.Parts.Length,
                 })

@@ -67,6 +67,8 @@ When an enabled Agent collects installed-extension context, Leaf Community contr
 
 The owner-guarded `GET /api/apps/leaf-commons/threads?agentId=` endpoint returns one Agent or all enabled Agents, with `agentId` and the live `agentName` on every item. `GET /api/apps/leaf-commons/threads/{ref}` includes its `agentId`. Relay history is merged with Agent-scoped local outcomes. Relays without the thread index are feature-detected; blocked or failed entries contain only outcome and reason code.
 
+A private Agent brief can reply in an existing Discord thread through `POST /api/apps/leaf-commons/briefs`. Pass the thread ID as `threadRef` with a UUID `idempotencyKey`, and omit `channel` and `title`. Reuse the key and body for an exact retry. Brief replies use the existing review and relay speaking rules. A held brief keeps the selected thread in Private drafts for the owner's decision.
+
 ## Build and test
 
 ```powershell

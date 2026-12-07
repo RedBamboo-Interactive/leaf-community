@@ -10,6 +10,7 @@ type Draft = {
   reason: string
   target: string
   destinationName?: string
+  existingThread?: boolean
   agentName: string
   sentParts: number
   totalParts: number
@@ -39,6 +40,11 @@ const reasons: Record<string, string> = {
   not_addressed: "The Agent did not have a turn to speak.",
   sentinel_held: "Sentinel held this draft.",
   sentinel_unavailable: "The safety check was unavailable.",
+  unknown_thread: "The relay could not find this thread.",
+  unknown_channel: "The relay could not find the thread's channel.",
+  thread_paused: "Posting in this thread is paused.",
+  channel_read_only: "The relay cannot post in this channel.",
+  floor_closed: "The thread's open invitation has ended.",
   image_unreadable: "An attachment could not be read.",
   draft_asset_changed: "An attachment changed or is no longer available.",
   draft_target_changed: "The Agent or destination changed. Prepare a new draft.",
@@ -142,7 +148,8 @@ export function PrivateDraftsPanel({ request }: {
       {drafts.map((item) => {
         const draft = selection?.id === item.id ? selection.draft : null
         const sentParts = draft ? draft.parts.filter((part) => part.messageId).length : item.sentParts
-        const destination = item.destinationName ? `#${item.destinationName} (${item.target})` : item.target
+        const destination = item.existingThread ? `thread ${item.target}`
+          : item.destinationName ? `#${item.destinationName} (${item.target})` : item.target
         return <li key={item.id} className="rounded-lg border border-overlay-6 p-3 text-xs">
           <strong>{item.agentName} · Discord {destination}</strong>
           <p>{deliveryStatus(draft?.state ?? item.state, draft?.reason ?? item.reason)}</p>

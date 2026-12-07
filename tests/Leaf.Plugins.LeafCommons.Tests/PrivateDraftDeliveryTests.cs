@@ -8,6 +8,98 @@ namespace Leaf.Plugins.LeafCommons.Tests;
 
 public sealed partial class ExternalConversationTests
 {
+    private const string WorkstreamThread = "123456789012345678";
+
+    [Fact]
+    public async Task Thread_brief_reuses_the_same_relay_post_when_the_first_receipt_is_lost()
+    {
+        using var relay = new DecisionRelay { LoseNextReceipt = true };
+        var fixture = await CreateAsync(captureDrafts: true);
+        using var coordinator = fixture.Coordinator;
+        var runtime = CreateBriefRuntime(fixture, relay);
+        var request = WorkstreamBrief();
+        var caller = new LeafAgentCaller(AgentId, "owner-1");
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => runtime.PostBriefAsync(request, caller));
+        var retried = await runtime.PostBriefAsync(request, caller);
+
+        Assert.Equal(2, relay.Attempts);
+        Assert.Equal(new BriefPostResult("posted", "released-1", ThreadId: WorkstreamThread), retried);
+        AssertWorkstreamReply(Assert.Single(relay.Sent), request);
+    }
+
+    [Fact]
+    public async Task Unavailable_thread_never_falls_back_to_a_channel_post()
+    {
+        using var relay = new DecisionRelay { Refusal = "unknown_thread" };
+        var fixture = await CreateAsync(captureDrafts: true);
+        using var coordinator = fixture.Coordinator;
+        var runtime = CreateBriefRuntime(fixture, relay);
+        var request = WorkstreamBrief();
+        var caller = new LeafAgentCaller(AgentId, "owner-1");
+
+        var rejected = await runtime.PostBriefAsync(request, caller);
+        var replayed = await runtime.PostBriefAsync(request, caller);
+
+        Assert.Equal(new BriefPostResult("rejected", Reason: "unknown_thread"), rejected);
+        Assert.Equal(rejected, replayed);
+        AssertWorkstreamReply(Assert.Single(relay.Sent), request);
+    }
+
+    [Fact]
+    public async Task Held_thread_brief_requires_owner_approval_and_keeps_the_exact_destination()
+    {
+        using var relay = new DecisionRelay();
+        var fixture = await CreateAsync(captureDrafts: true);
+        using var coordinator = fixture.Coordinator;
+        fixture.Entities.Seed(Guid.Parse(AgentId), "agent", "Owned test agent", "owned-agent",
+            new JsonObject { ["owner_id"] = "owner-1" });
+        fixture.Sentinel.Decide = _ => TestSentinel.Leak;
+        var runtime = CreateBriefRuntime(fixture, relay);
+        var request = WorkstreamBrief();
+        var caller = new LeafAgentCaller(AgentId, "owner-1");
+        var held = await runtime.PostBriefAsync(request, caller);
+        Assert.Equal("sentinel_held", held.Reason);
+
+        // A later review could allow the text, but the existing hold still requires the owner.
+        fixture.Sentinel.Decide = _ => TestSentinel.Clean;
+        Assert.Equal(held, await runtime.PostBriefAsync(request, caller));
+        Assert.Empty(relay.Sent);
+
+        var saved = Assert.Single(await fixture.Drafts!.ListAsync("owner-1", default));
+        Assert.Equal(WorkstreamThread, saved.Draft.Target);
+        var delivery = CreateDraftDelivery(fixture, relay);
+        var approve = RequestDecision(saved.Draft, "publish");
+        var released = await delivery.DecideAsync(saved.Row.Id, "owner-1", approve, default);
+        await delivery.DecideAsync(saved.Row.Id, "owner-1", approve, default);
+        var replayed = await runtime.PostBriefAsync(request, caller);
+
+        Assert.Equal("delivered", released!.State);
+        Assert.Equal("released-1", replayed.MessageId);
+        Assert.Equal(WorkstreamThread, replayed.ThreadId);
+        Assert.Equal(1, relay.Attempts);
+        AssertWorkstreamReply(Assert.Single(relay.Sent), request);
+    }
+
+    private PublicAgentRuntime CreateBriefRuntime(Fixture fixture, DecisionRelay relay)
+        => new(new CountingModel("unused"), new AgentShareableStores(root),
+            new RelayClientFactory(new FixedHttpClientFactory(relay), fixture.State),
+            new OutboundFilter(new SecretScanner()), fixture.State, new NullDigestSink(), fixture.Coordinator,
+            new CommonsOutboundReview(fixture.Sentinel), fixture.Drafts);
+
+    private static BriefSubmission WorkstreamBrief()
+        => new("consult", "Synthetic follow-up", Addresses: ["peer-envoy"], OwnerRequested: true,
+            ThreadRef: WorkstreamThread, IdempotencyKey: Guid.NewGuid());
+
+    private static void AssertWorkstreamReply(JsonObject post, BriefSubmission request)
+    {
+        Assert.Equal(WorkstreamThread, (string?)post["threadRef"]);
+        Assert.Equal(request.Content, (string?)post["content"]);
+        Assert.Equal("peer-envoy", (string?)Assert.Single(post["addresses"]!.AsArray()));
+        Assert.False(post.ContainsKey("channelId"));
+        Assert.False(post.ContainsKey("title"));
+    }
+
     [Fact]
     public async Task Owner_can_publish_exact_held_brief_once_and_earlier_decisions_remain_idempotent()
     {
@@ -211,9 +303,12 @@ public sealed partial class ExternalConversationTests
 
     private sealed class DecisionRelay : HttpMessageHandler
     {
+        private readonly Dictionary<string, object> receipts = [];
         public List<JsonObject> Sent { get; } = [];
         public string? Refusal { get; set; }
         public bool Interrupt { get; set; }
+        public bool LoseNextReceipt { get; set; }
+        public int Attempts { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -223,11 +318,22 @@ public sealed partial class ExternalConversationTests
                     Content = JsonContent.Create(new { channels = new[] { new { id = "showcase-id", name = "showcase", kind = "forum" } } }),
                 };
             Assert.Equal("/v1/posts", request.RequestUri!.AbsolutePath);
-            Sent.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject());
+            Attempts++;
+            var post = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();
+            var key = (string)post["idempotencyKey"]!;
+            if (receipts.TryGetValue(key, out var receipt))
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(receipt) };
+            Sent.Add(post);
             if (Interrupt) throw new HttpRequestException("Synthetic response was lost.");
             var response = Refusal is null
-                ? (object)new { decision = "posted", messageId = $"released-{Sent.Count}" }
+                ? (object)new { decision = "posted", messageId = $"released-{Sent.Count}", threadId = (string?)post["threadRef"] }
                 : new { decision = "rejected", reason = Refusal };
+            if (Refusal is null) receipts[key] = response;
+            if (LoseNextReceipt)
+            {
+                LoseNextReceipt = false;
+                throw new HttpRequestException("Synthetic response was lost after delivery.");
+            }
             return new(Refusal is null ? HttpStatusCode.OK : HttpStatusCode.Forbidden)
             {
                 Content = JsonContent.Create(response),

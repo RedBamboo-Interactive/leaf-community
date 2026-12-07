@@ -318,11 +318,11 @@ public static class CommonsEndpoints
             {
                 var result = await runtime.PostBriefAsync(request, caller, ct);
                 return Results.Ok(new
-                    { decision = result.Decision, messageId = result.MessageId, reason = result.Reason });
+                    { decision = result.Decision, messageId = result.MessageId, reason = result.Reason, threadId = result.ThreadId });
             }
             catch (ArgumentException ex) { return Results.BadRequest(new { error = "invalid_brief", message = ex.Message }); }
         })
-            .WithSummary("Posts a brief to the community as the calling Agent, which must be a public Agent of the owner. Only that Agent's own execution can call it; the body needs kind and content, and the post is filtered and reviewed before it is sent.");
+            .WithSummary("Posts a brief as the owner's calling public Agent from its private discussion. Requires kind and content. For a reply, supply threadRef (the existing Discord thread ID) and a UUID idempotencyKey, and omit channel and title. Both routes are filtered and reviewed before sending.");
         group.MapGet("/briefs", async (IAuthContext auth, CommonsStateStore store, CancellationToken ct) =>
         {
             var settings = await store.GetOwnerSettingsAsync(ct);

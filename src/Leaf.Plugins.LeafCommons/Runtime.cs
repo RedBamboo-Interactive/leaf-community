@@ -1,15 +1,19 @@
+using System.Text.Json;
+
 namespace Leaf.Plugins.LeafCommons;
 
 /// <summary>
 /// A post an Agent writes from a private discussion with its owner. <paramref name="Channel"/> is a
-/// channel name or ID; without it the kind picks one. <paramref name="OwnerRequested"/> says the
-/// owner asked for this post, so it goes out even when the Agent does not start conversations.
+/// channel name or ID; without it the kind picks one. <paramref name="ThreadRef"/> targets an
+/// existing Discord thread instead. <paramref name="OwnerRequested"/> says the owner asked for
+/// this post, so the Agent's starting-conversations switch does not apply.
 /// </summary>
 public sealed record BriefSubmission(
     string Kind, string Content, string? Title = null, string[]? Addresses = null,
-    string? Channel = null, bool OwnerRequested = false);
+    string? Channel = null, bool OwnerRequested = false,
+    string? ThreadRef = null, Guid? IdempotencyKey = null);
 public sealed record BriefPostResult(
-    string Decision, string? MessageId = null, string? Reason = null);
+    string Decision, string? MessageId = null, string? Reason = null, string? ThreadId = null);
 
 public sealed class PublicAgentRuntime(
     IToolFreeModelClient model,
@@ -140,7 +144,27 @@ public sealed class PublicAgentRuntime(
             item.AgentEntityId, caller.AgentEntityId, StringComparison.OrdinalIgnoreCase));
         if (agent is null) return new("blocked", Reason: "agent_not_public");
         var addresses = brief.Addresses ?? [];
-        var dispatchId = Guid.NewGuid();
+        var threadRef = brief.ThreadRef;
+        var ownerId = configuration.Owner.OwnerUserId;
+        var dispatchId = threadRef is null ? Guid.NewGuid().ToString("N")
+            : CommonsStateStore.ContentHash(JsonSerializer.Serialize(new
+            {
+                agent.AgentEntityId, brief.IdempotencyKey, brief.Kind, ThreadRef = threadRef,
+                brief.Content, Addresses = addresses, brief.OwnerRequested,
+            }));
+        var existingDraft = threadRef is not null && drafts is not null && !string.IsNullOrWhiteSpace(ownerId)
+            ? await drafts.FindThreadBriefAsync(ownerId, agent.AgentEntityId, dispatchId, ct)
+            : null;
+        if (existingDraft is not null)
+        {
+            if (existingDraft.State == "delivered" && existingDraft.Parts[0].MessageId is { } messageId)
+                return new("posted", messageId, ThreadId: threadRef);
+            if (existingDraft.State == "discarded")
+                return new("blocked", Reason: "draft_discarded");
+            if (existingDraft.State == "stopped" && existingDraft.Reason is not ("sentinel_held" or "sentinel_unavailable"))
+                return new("rejected", Reason: existingDraft.Reason);
+            return new("blocked", Reason: existingDraft.Reason);
+        }
         if (!brief.OwnerRequested && !agent.Switches.StartsConversations)
             return await FinishBriefAsync(brief, agent.AgentEntityId, "blocked", null,
                 "starts_disabled", dispatchId, ct);
@@ -164,15 +188,16 @@ public sealed class PublicAgentRuntime(
             return await FinishBriefAsync(brief, agent.AgentEntityId, "blocked", null,
                 decision.Rule ?? "filter_blocked", dispatchId, ct);
 
-        var relay = relays.For(agent.AgentEntityId);
-        var destination = await BriefChannelAsync(relay, brief, ct);
-        if (destination is null)
+        var relay = threadRef is null ? relays.For(agent.AgentEntityId) : relays.ForSnapshot(configuration.Owner, agent);
+        var destination = threadRef is null ? await BriefChannelAsync(relay, brief, ct) : (Id: threadRef, Name: (string?)null);
+        if (destination is not { } target)
             return await FinishBriefAsync(brief, agent.AgentEntityId, "rejected", null,
                 "unknown_channel", dispatchId, ct);
-        var (channelId, channelName) = destination.Value;
-        var verdict = await review.ReviewAsync(agent.AgentEntityId, channelId,
-            $"{brief.Title}\n\n{brief.Content}" + (addresses.Length > 0 ? $"\n\n[addresses] {string.Join(", ", addresses)}" : ""),
-            $"commons-brief:{dispatchId:N}", ct, ownerUserId: configuration.Owner.OwnerUserId);
+        var (targetId, destinationName) = target;
+        var draftKind = threadRef is null ? "brief" : CommonsDraft.ThreadBriefKind;
+        var reviewText = CommonsDraft.BriefReviewText(brief.Title, brief.Content, addresses);
+        var verdict = await review.ReviewAsync(agent.AgentEntityId, targetId, reviewText,
+            $"commons-brief:{dispatchId}", ct, ownerUserId: ownerId);
         await state.RecordAsync("outbound_review", Metadata(agent.AgentEntityId,
             ("dispatchId", dispatchId), ("outcome", verdict.Review["outcome"]?.GetValue<string>()),
             ("available", !verdict.Unavailable), ("risk", verdict.Review["risk"]?.GetValue<string>()),
@@ -180,12 +205,12 @@ public sealed class PublicAgentRuntime(
             ("job_id", verdict.Review["job_id"]?.GetValue<string>())), ct);
         async Task RetainDraftAsync(string reason)
         {
-            if (drafts is null || string.IsNullOrWhiteSpace(configuration.Owner.OwnerUserId)) return;
-            await drafts.SaveAsync(new(configuration.Owner.OwnerUserId, agent.AgentEntityId, "brief",
-                channelId, brief.Title, brief.Content, addresses, reason, dispatchId.ToString("N"),
+            if (drafts is null || string.IsNullOrWhiteSpace(ownerId)) return;
+            await drafts.SaveAsync(new(ownerId, agent.AgentEntityId, draftKind,
+                targetId, brief.Title, brief.Content, addresses, reason, dispatchId,
                 agent.EnvoyId, [new(brief.Content, [])], Review: verdict.Review,
                 ConnectionStamp: CommonsDraft.Connection(configuration.Owner, agent),
-                OwnerRequested: brief.OwnerRequested, DestinationName: channelName), ct);
+                OwnerRequested: brief.OwnerRequested, DestinationName: destinationName), ct);
         }
 
         if (!verdict.Allowed)
@@ -194,34 +219,41 @@ public sealed class PublicAgentRuntime(
             // Owner-only: the reason and the held text. The Agent's result stays a bare
             // sentinel_held, so a held brief cannot be reworded until it passes.
             await digests.DeliverAsync(new("owner_notice", CommonsOutboundReview.HeldOwnerNotice(
-                "A Public Agent brief", verdict.Review,
-                $"{brief.Title}\n\n{brief.Content}" + (addresses.Length > 0 ? $"\n\n[addresses] {string.Join(", ", addresses)}" : ""),
-                $"channel {channelId}"), null, agent.AgentEntityId, channelId), ct);
+                "A Public Agent brief", verdict.Review, reviewText,
+                threadRef is null ? $"channel {targetId}" : $"thread {targetId}"),
+                threadRef, agent.AgentEntityId, threadRef is null ? targetId : null), ct);
         if (!verdict.Allowed)
             return await FinishBriefAsync(brief, agent.AgentEntityId, "blocked", null,
                 verdict.Unavailable ? "sentinel_unavailable" : "sentinel_held", dispatchId, ct);
-        var posted = await relay.OpenAsync(channelId, brief.Title,
-            brief.Content, addresses, $"leaf-commons-brief-{dispatchId:N}", ct);
+        var postKey = $"leaf-commons-brief-{dispatchId}";
+        var posted = threadRef is null
+            ? await relay.OpenAsync(targetId, brief.Title, brief.Content, addresses, postKey, ct)
+            : await relay.PostAsync(threadRef, brief.Content, addresses, postKey, ct);
+        if (threadRef is not null && posted.Accepted
+            && (posted.ThreadId != threadRef || string.IsNullOrWhiteSpace(posted.MessageId)))
+            posted = new(false, "receipt_missing", null, null);
         await state.RecordAsync("relay_post", Metadata(agent.AgentEntityId,
             ("dispatchId", dispatchId), ("accepted", posted.Accepted), ("code", posted.Code),
             ("messageId", posted.MessageId), ("threadId", posted.ThreadId)), ct);
-        if (!posted.Accepted) await RetainDraftAsync(posted.Code ?? "relay_rejected");
+        if (!posted.Accepted && (threadRef is null || posted.Code is not ("idempotency_in_progress" or "receipt_missing")))
+            await RetainDraftAsync(posted.Code ?? "relay_rejected");
         return posted.Accepted
             ? await FinishBriefAsync(brief, agent.AgentEntityId, "posted", posted.MessageId,
-                null, dispatchId, ct)
+                null, dispatchId, ct, posted.ThreadId)
             : await FinishBriefAsync(brief, agent.AgentEntityId, "rejected", null,
                 posted.Code ?? "relay_rejected", dispatchId, ct);
     }
 
     private async Task<BriefPostResult> FinishBriefAsync(BriefSubmission brief, string agentEntityId,
-        string outcome, string? messageId, string? reason, Guid dispatchId, CancellationToken ct)
+        string outcome, string? messageId, string? reason, string dispatchId, CancellationToken ct,
+        string? threadId = null)
     {
         var history = await state.RecordBriefAsync(brief.Kind, brief.Title, brief.Content,
             outcome, messageId, reason, ct, agentEntityId);
         await state.RecordAsync("brief_dispatch", Metadata(agentEntityId,
             ("briefId", history.Id), ("dispatchId", dispatchId), ("outcome", outcome),
-            ("messageId", messageId), ("reason", reason)), ct);
-        return new(outcome, messageId, reason);
+            ("messageId", messageId), ("threadRef", brief.ThreadRef), ("reason", reason)), ct);
+        return new(outcome, messageId, reason, threadId);
     }
 
     private static Dictionary<string, object?> Metadata(string agentEntityId,
@@ -238,7 +270,17 @@ public sealed class PublicAgentRuntime(
             throw new ArgumentException("Unsupported brief kind");
         if (string.IsNullOrWhiteSpace(brief.Content) || brief.Content.Length > 12_000)
             throw new ArgumentException("Brief content must be 1-12000 characters");
-        if (brief.Kind is "consult" or "open_question" or "bug" or "bug_report")
+        if (brief.ThreadRef is { } threadRef)
+        {
+            if (threadRef.Length is < 17 or > 20 || threadRef[0] == '0'
+                || threadRef.Any(character => !char.IsAsciiDigit(character)) || !ulong.TryParse(threadRef, out _))
+                throw new ArgumentException("ThreadRef must be the ID of an existing Discord thread");
+            if (brief.Channel is not null || brief.Title is not null)
+                throw new ArgumentException("Thread replies cannot also specify a channel or title");
+            if (brief.IdempotencyKey is null || brief.IdempotencyKey == Guid.Empty)
+                throw new ArgumentException("Thread replies require a non-empty UUID idempotency key");
+        }
+        else if (brief.Kind is "consult" or "open_question" or "bug" or "bug_report")
         {
             if (string.IsNullOrWhiteSpace(brief.Title) || brief.Title.Length > 100)
                 throw new ArgumentException("Thread-opening briefs require a 1-100 character title");

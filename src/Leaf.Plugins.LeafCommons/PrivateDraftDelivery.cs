@@ -101,7 +101,11 @@ public sealed class CommonsDraftDelivery(
                 State = "sending",
             }, ct);
 
-            var partKey = $"commons-draft-{id:N}-{draft.LastDecision!.RequestId:N}-{index}";
+            var threadBrief = draft.Kind == CommonsDraft.ThreadBriefKind;
+            // The same brief can reach this path after its first attempt bounced. Keep the relay
+            // identity of that attempt, including when a receipt was lost during direct delivery.
+            var partKey = threadBrief ? $"leaf-commons-brief-{draft.OperationId}"
+                : $"commons-draft-{id:N}-{draft.LastDecision!.RequestId:N}-{index}";
             // There is no safe automatic retry after a call with an unknown outcome. If the
             // request or process is interrupted, the persisted claim remains visible as unknown.
             var relay = relays.ForSnapshot(scope.Owner, scope.Agent);
@@ -109,12 +113,17 @@ public sealed class CommonsDraftDelivery(
                 ? await relay.OpenAsync(draft.Target, draft.Title, part.Content, draft.Addresses, partKey, ct)
                 : await relay.PostAsync(draft.Target, part.Content, images, draft.Addresses, partKey, ct);
 
-            if (!posted.Accepted || string.IsNullOrWhiteSpace(posted.MessageId))
+            if (!posted.Accepted || string.IsNullOrWhiteSpace(posted.MessageId)
+                || (threadBrief && posted.ThreadId != draft.Target))
+            {
+                var confirmedRefusal = IsParticipationRefusal(posted.Code)
+                    || (threadBrief && posted.Code is "unknown_thread" or "unknown_channel" or "thread_paused" or "channel_read_only" or "floor_closed");
                 return (await drafts.UpdateAsync(current.Value.Row, current.Value.Draft with
                 {
-                    State = IsParticipationRefusal(posted.Code) ? "stopped" : "delivery_unknown",
+                    State = confirmedRefusal ? "stopped" : "delivery_unknown",
                     Reason = posted.Code ?? "receipt_missing",
                 }, CancellationToken.None)).Draft;
+            }
 
             var parts = (CommonsDraftPart[])draft.Parts.Clone();
             parts[index] = part with { MessageId = posted.MessageId };
@@ -176,9 +185,14 @@ public sealed class CommonsDraftDelivery(
         {
             if (!draft.OwnerRequested && !agent.Switches.StartsConversations)
                 throw new CommonsDraftConflict("draft_target_changed");
-            var channels = await relays.ForSnapshot(owner, agent).GetChannelsAsync(ct);
-            if (channels.Channels.All(channel => channel.Id != draft.Target))
-                throw new CommonsDraftConflict("draft_target_changed");
+            // The relay verifies the pinned thread and its speaking rules when posting. The
+            // channel catalog only lists parents, so it is used for channel-opening briefs.
+            if (draft.Kind == "brief")
+            {
+                var channels = await relays.ForSnapshot(owner, agent).GetChannelsAsync(ct);
+                if (channels.Channels.All(channel => channel.Id != draft.Target))
+                    throw new CommonsDraftConflict("draft_target_changed");
+            }
         }
 
         var words = owner.PersonalWords;
