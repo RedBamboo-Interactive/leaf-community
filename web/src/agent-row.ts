@@ -34,6 +34,10 @@ export type AvatarNotice = { tone: "notice" | "error"; text: string }
 
 /** What the Agent row says about its public avatar, if anything. */
 export function avatarNotice(status: string, reason?: string | null): AvatarNotice | null {
+  if (reason === "outfit_nsfw_custom" && status !== "failed")
+    return { tone: "notice", text: "The current outfit is marked nsfw, so it is not shared. Discord shows your custom image instead." }
+  if (status === "failed" && reason?.startsWith("custom_avatar"))
+    return { tone: "error", text: `The custom image could not be published (${reason}). Discord keeps the previous avatar.` }
   if (reason === "outfit_nsfw") return status === "failed"
     ? { tone: "error", text: "The current outfit is marked nsfw, so it is not shared, and there is no Agent avatar to show instead. Discord keeps the previous avatar." }
     : { tone: "notice", text: "The current outfit is marked nsfw, so it is not shared. Discord shows the Agent avatar instead." }
@@ -43,4 +47,25 @@ export function avatarNotice(status: string, reason?: string | null): AvatarNoti
 
 export function customRelayBadge(overrideActive: boolean): string | null {
   return overrideActive ? "Custom relay" : null
+}
+
+/**
+ * Removes the custom image. Under the Custom image source there would be nothing left to publish and the
+ * save would be refused, so the source goes back to the Agent avatar; under Current outfit only the
+ * optional nsfw stand-in is cleared.
+ */
+export function removeCustomAvatar<T extends { avatarSource: string; customAvatarAsset?: string | null }>(agent: T): T {
+  return { ...agent, customAvatarAsset: "", avatarSource: agent.avatarSource === "custom" ? "agent-avatar" : agent.avatarSource }
+}
+
+/** The preview URL of a custom image saved as an Asset id or chosen as a /api/assets/… URL. */
+export function customAvatarPreview(value?: string | null): string | null {
+  const trimmed = value?.trim()
+  if (!trimmed) return null
+  let id = trimmed
+  if (trimmed.startsWith("/api/assets/")) {
+    try { id = decodeURIComponent(trimmed.slice("/api/assets/".length)) } catch { return null }
+  }
+  // As the server reads it: one decoded name, without separator, drive or parent segment.
+  return !id || /[\/\\:]/.test(id) || id.includes("..") ? null : `/api/assets/${encodeURIComponent(id)}`
 }

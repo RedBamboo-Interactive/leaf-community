@@ -307,6 +307,17 @@ internal sealed class MultiAgentRelayHandler(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var body = "";
+        if (request.RequestUri!.AbsolutePath == "/v1/envoy/avatar")
+        {
+            var image = await request.Content!.ReadAsByteArrayAsync(cancellationToken);
+            Requests.Add(($"{request.Method} {request.RequestUri.AbsolutePath}", request.Headers.Authorization?.Parameter, ""));
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)).ToLowerInvariant();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { avatarKey = $"envoys/test/avatar-{hash}.webp",
+                    avatarUrl = $"https://relay.example/{hash}", contentHash = hash, changed = true }), Encoding.UTF8, "application/json"),
+            };
+        }
         if (request.Content is MultipartFormDataContent form)
         {
             var files = new List<(string, string?, byte[])>();

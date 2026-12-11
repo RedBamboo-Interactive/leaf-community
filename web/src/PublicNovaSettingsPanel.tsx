@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { PrivateDraftsPanel } from "./PrivateDraftsPanel"
 import {
   Button,
@@ -12,7 +12,7 @@ import {
   SettingRow,
   Switch,
 } from "@redbamboo/ui"
-import { agentConnectionLabel, avatarNotice, customRelayBadge, isRelaySuspension } from "./agent-row"
+import { agentConnectionLabel, avatarNotice, customAvatarPreview, customRelayBadge, isRelaySuspension, removeCustomAvatar } from "./agent-row"
 
 type Settings = {
   relayBaseUrl: string
@@ -35,7 +35,8 @@ type AgentSettings = {
   credentialConfigured: boolean
   connectionStatus: string
   persona: string
-  avatarSource: "agent-avatar" | "outfit"
+  avatarSource: "agent-avatar" | "outfit" | "custom"
+  customAvatarAsset?: string | null
   avatarSyncStatus: "not-synced" | "pending" | "current" | "synced" | "failed"
   avatarSyncReason?: string
   answersWhenSpokenTo: boolean
@@ -49,6 +50,16 @@ const base = "/api/apps/leaf-commons"
 const textareaClass = "min-h-20 w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-2 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring-a50"
 const lines = (value: string) => value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
 const secrets = (value: string) => value.split(/[\r\n,]+/).map((item) => item.trim()).filter(Boolean)
+
+/** Uploads one file through RedLeaf's Assets upload and returns its /api/assets/… URL. */
+async function uploadAsset(file: File): Promise<string> {
+  const body = new FormData()
+  body.append("file", file)
+  const response = await fetch("/api/assets/upload", { method: "POST", body, credentials: "same-origin" })
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok || typeof payload.url !== "string") throw new Error(payload.error ?? `Upload failed (HTTP ${response.status})`)
+  return payload.url
+}
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(base + path, {
@@ -84,6 +95,7 @@ function savePayload(settings: Settings) {
       agentId: agent.agentId,
       enabled: agent.enabled,
       avatarSource: agent.avatarSource,
+      customAvatarAsset: agent.customAvatarAsset ?? "",
       answersWhenSpokenTo: agent.answersWhenSpokenTo,
       startsConversations: agent.startsConversations,
       shareableFolders: agent.shareableFolders,
@@ -243,6 +255,24 @@ function AgentCard({ agent, customRelay, outfitsAvailable, busy, onChange, onReb
   const connection = agentConnectionLabel(agent.enabled, agent.credentialConfigured, agent.connectionStatus, agent.suspendedBy)
   const relayBadge = customRelayBadge(customRelay)
   const avatar = avatarNotice(agent.avatarSyncStatus, agent.avatarSyncReason)
+  const customPreview = customAvatarPreview(agent.customAvatarAsset)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState("")
+  async function chooseCustomImage(file: File | undefined) {
+    if (!file) return
+    setUploading(true)
+    setUploadError("")
+    try {
+      if (!file.type.startsWith("image/")) throw new Error("Choose an image file.")
+      set("customAvatarAsset", await uploadAsset(file))
+    } catch (cause) {
+      setUploadError(cause instanceof Error ? cause.message : "Upload failed")
+    } finally {
+      setUploading(false)
+      if (fileInput.current) fileInput.current.value = ""
+    }
+  }
   return <div className="rounded-xl border border-overlay-6 bg-overlay-2 p-3">
     <div className="flex items-center gap-3">
       {agent.agentAvatarUrl ? <img className="h-10 w-10 rounded-full object-cover" src={agent.agentAvatarUrl} alt="" /> : <div className="grid h-10 w-10 place-items-center rounded-full bg-overlay-6"><i className="ph ph-user" /></div>}
@@ -262,7 +292,21 @@ function AgentCard({ agent, customRelay, outfitsAvailable, busy, onChange, onReb
         <Button size="sm" disabled={busy} onClick={onConnect}>Sign in to Discord…</Button>
       </div>}
       {avatar && <p className={avatar.tone === "error" ? "rounded-lg border border-destructive-a20 bg-destructive-a10 p-2 text-xs text-destructive" : "rounded-lg border border-primary-a20 bg-primary-a10 p-2 text-xs text-text-muted"}>{avatar.text}</p>}
-      <SettingRow label="Avatar source" hint="Outfit is shared only when explicitly selected for this Agent."><div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2"><Button size="sm" variant={agent.avatarSource === "agent-avatar" ? "default" : "outline"} onClick={() => set("avatarSource", "agent-avatar")}>Agent avatar</Button>{outfitsAvailable && <Button size="sm" variant={agent.avatarSource === "outfit" ? "default" : "outline"} onClick={() => set("avatarSource", "outfit")}>Current outfit</Button>}</div></SettingRow>
+      <SettingRow label="Avatar source" hint="Outfit is shared only when explicitly selected for this Agent. A custom image is seen only on Discord; the Agent’s own avatar stays as it is."><div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-3"><Button size="sm" variant={agent.avatarSource === "agent-avatar" ? "default" : "outline"} onClick={() => set("avatarSource", "agent-avatar")}>Agent avatar</Button>{outfitsAvailable && <Button size="sm" variant={agent.avatarSource === "outfit" ? "default" : "outline"} onClick={() => set("avatarSource", "outfit")}>Current outfit</Button>}<Button size="sm" variant={agent.avatarSource === "custom" ? "default" : "outline"} onClick={() => set("avatarSource", "custom")}>Custom image</Button></div></SettingRow>
+      {(agent.avatarSource === "custom" || agent.avatarSource === "outfit") && <SettingRow label="Custom image" hint={agent.avatarSource === "custom" ? "The image Discord shows for this Agent. Saving publishes it." : "Optional: shown on Discord instead of an outfit marked nsfw."}>
+        <div className="flex w-full items-center gap-3">
+          {customPreview ? <img className="h-12 w-12 shrink-0 rounded-full border border-overlay-6 object-cover" src={customPreview} alt={`Custom public image for ${agent.agentName}`} /> : <div className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-dashed border-overlay-8 text-text-muted"><i className="ph ph-image" /></div>}
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap gap-2">
+              <input ref={fileInput} type="file" accept="image/*" className="hidden" aria-label={`Custom image file for ${agent.agentName}`} onChange={(event) => void chooseCustomImage(event.target.files?.[0])} />
+              <Button size="sm" variant="outline" disabled={busy || uploading} onClick={() => fileInput.current?.click()}>{uploading ? <i className="ph-bold ph-spinner animate-spin text-xs" /> : <i className="ph-bold ph-upload-simple text-xs" />}{customPreview ? "Replace image…" : "Upload image…"}</Button>
+              {customPreview && <Button size="sm" variant="ghost" disabled={busy || uploading} className="text-text-muted" onClick={() => onChange(removeCustomAvatar)}>Remove</Button>}
+            </div>
+            <Input className="h-8 w-full text-xs" placeholder="Or paste an existing /api/assets/… image URL" aria-label={`Custom image Asset for ${agent.agentName}`} value={agent.customAvatarAsset ?? ""} onChange={(event) => set("customAvatarAsset", event.target.value)} />
+            {uploadError && <p className="text-[11px] text-destructive">{uploadError}</p>}
+          </div>
+        </div>
+      </SettingRow>}
       <div className="divide-y divide-overlay-6">
         <SettingRow label="Answers when spoken to" hint="Replies when someone on Discord mentions it, names it or replies to it."><Switch aria-label={`Answers when spoken to for ${agent.agentName}`} checked={agent.answersWhenSpokenTo} onCheckedChange={(checked) => set("answersWhenSpokenTo", checked)} /></SettingRow>
         <SettingRow label="Starts conversations on its own" hint="Posts or joins in without being asked. Posts you ask it for go out either way."><Switch aria-label={`Starts conversations on its own for ${agent.agentName}`} checked={agent.startsConversations} onCheckedChange={(checked) => set("startsConversations", checked)} /></SettingRow>

@@ -10,8 +10,10 @@ public static class AvatarSources
 {
     public const string AgentAvatar = "agent-avatar";
     public const string Outfit = "outfit";
+    /// <summary>An image the owner chose for the public side only (<c>custom_avatar_asset</c>).</summary>
+    public const string Custom = "custom";
 
-    public static bool IsValid(string? value) => value is AgentAvatar or Outfit;
+    public static bool IsValid(string? value) => value is AgentAvatar or Outfit or Custom;
 
     public static async Task<string?> ValidateAsync(
         string? value, IAvatarImageSource source, CancellationToken ct = default)
@@ -20,6 +22,32 @@ public static class AvatarSources
         return value == Outfit && !await source.IsOutfitsAvailableAsync(ct)
             ? "outfit_unavailable"
             : null;
+    }
+
+    /// <summary>
+    /// The custom image an owner's settings save asks for. <c>null</c> keeps <paramref name="current"/>,
+    /// an empty value clears it, anything else must be a local RedLeaf Asset of an image type.
+    /// A value equal to the current one is not read again, so a later-deleted Asset does not block
+    /// unrelated edits: the sync reports it instead.
+    /// </summary>
+    public static async Task<(string? AssetId, string? Error)> ResolveCustomAssetAsync(
+        string? requested, string? current, string source, string agentEntityId,
+        IAvatarImageSource images, CancellationToken ct = default)
+    {
+        string? assetId;
+        if (requested is null) assetId = current;
+        else if (string.IsNullOrWhiteSpace(requested)) assetId = null;
+        else
+        {
+            assetId = RedLeafAvatarImageSource.AssetId(requested);
+            if (assetId is null) return (null, "custom_avatar_asset_not_local");
+            if (!string.Equals(assetId, current, StringComparison.Ordinal))
+            {
+                try { await images.ResolveAsync(Custom, agentEntityId, assetId, ct); }
+                catch (AvatarSyncException error) { return (null, error.Reason); }
+            }
+        }
+        return source == Custom && assetId is null ? (null, "custom_avatar_missing") : (assetId, null);
     }
 
     /// <summary>
@@ -52,7 +80,10 @@ public sealed record AvatarSyncResult(bool Uploaded, string ContentHash, string?
 public interface IAvatarImageSource
 {
     Task<bool> IsOutfitsAvailableAsync(CancellationToken ct = default);
-    Task<AvatarImage> ResolveAsync(string source, string agentEntityId, CancellationToken ct = default);
+    /// <param name="customAssetId">The Agent's <c>custom_avatar_asset</c>: the image of the <c>custom</c>
+    /// source, and the stand-in for an nsfw outfit when set.</param>
+    Task<AvatarImage> ResolveAsync(string source, string agentEntityId, string? customAssetId = null,
+        CancellationToken ct = default);
 }
 
 public interface IAvatarUploader
@@ -70,12 +101,16 @@ public sealed class RedLeafAvatarImageSource(IEntityStore entities, IAssets asse
             && String(plugin.Data, "status") == enabled.Id.ToString();
     }
 
-    public async Task<AvatarImage> ResolveAsync(string source, string agentEntityId, CancellationToken ct = default)
+    public async Task<AvatarImage> ResolveAsync(string source, string agentEntityId, string? customAssetId = null,
+        CancellationToken ct = default)
     {
         if (!AvatarSources.IsValid(source)) throw new AvatarSyncException("invalid_avatar_source");
         var agent = await ResolveAgentAsync(agentEntityId, ct)
             ?? throw new AvatarSyncException("agent_not_found");
         string? assetValue;
+        // The custom image never falls back to anything: missing or unreadable, the sync fails
+        // and says why, and the relay keeps its previous avatar.
+        if (source == AvatarSources.Custom) return await ReadCustomAsync(customAssetId, agent.Id.ToString(), ct);
         if (source == AvatarSources.Outfit)
         {
             if (!await IsOutfitsAvailableAsync(ct)) throw new AvatarSyncException("outfit_unavailable");
@@ -89,10 +124,14 @@ public sealed class RedLeafAvatarImageSource(IEntityStore entities, IAssets asse
             var owner = String(outfit.Data, "agent");
             if (!string.Equals(owner, agent.Id.ToString(), StringComparison.OrdinalIgnoreCase))
                 throw new AvatarSyncException("outfit_agent_mismatch");
-            // An nsfw outfit is never read, let alone published: the Agent avatar stands in, and
+            // An nsfw outfit is never read, let alone published: the custom image stands in when
+            // the owner chose one (failing visibly if it is unreadable), else the Agent avatar, and
             // when there is none nothing is uploaded at all.
             if (AvatarSources.IsNsfw(outfit.Data))
             {
+                if (!string.IsNullOrWhiteSpace(customAssetId))
+                    return await ReadCustomAsync(customAssetId, agent.Id.ToString(), ct) with
+                        { FallbackReason = "outfit_nsfw_custom" };
                 try
                 {
                     return await ReadAssetAsync(AvatarValue(agent.Data), agent.Id.ToString(), ct) with
@@ -106,6 +145,13 @@ public sealed class RedLeafAvatarImageSource(IEntityStore entities, IAssets asse
         }
         assetValue = AvatarValue(agent.Data);
         return await ReadAssetAsync(assetValue, agent.Id.ToString(), ct);
+    }
+
+    private async Task<AvatarImage> ReadCustomAsync(string? customAssetId, string sourceReference, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(customAssetId)) throw new AvatarSyncException("custom_avatar_missing");
+        try { return await ReadAssetAsync(customAssetId, sourceReference, ct); }
+        catch (AvatarSyncException error) { throw new AvatarSyncException("custom_" + error.Reason); }
     }
 
     private async Task<AvatarImage> ReadAssetAsync(string? assetValue, string sourceReference, CancellationToken ct)
@@ -147,7 +193,10 @@ public sealed class RedLeafAvatarImageSource(IEntityStore entities, IAssets asse
         else if (candidate.Contains('/', StringComparison.Ordinal) || candidate.Contains("\\", StringComparison.Ordinal)
                  || candidate.Contains("://", StringComparison.Ordinal))
             return null;
-        return string.IsNullOrWhiteSpace(candidate) || candidate is "." or ".." ? null : candidate;
+        // Decoded, an id is a single name: no separator, drive or parent segment may remain.
+        return string.IsNullOrWhiteSpace(candidate) || candidate is "."
+            || candidate.IndexOfAny(['/', '\\', ':']) >= 0 || candidate.Contains("..", StringComparison.Ordinal)
+            ? null : candidate;
     }
 
     private static string? String(JsonObject data, string key)
@@ -214,7 +263,7 @@ public sealed class AvatarSyncService(
             settings = requested ?? await store.GetSettingsAsync(ct);
             if (string.IsNullOrWhiteSpace(settings.Credential)) throw new AvatarSyncException("envoy_credential_missing");
             if (string.IsNullOrWhiteSpace(settings.AgentEntityId)) throw new AvatarSyncException("agent_not_configured");
-            var image = await source.ResolveAsync(settings.AvatarSource, settings.AgentEntityId, ct);
+            var image = await source.ResolveAsync(settings.AvatarSource, settings.AgentEntityId, ct: ct);
             var prepared = processor.Prepare(image);
             if (string.Equals(prepared.ContentHash, settings.AvatarContentHash, StringComparison.Ordinal))
             {
