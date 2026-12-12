@@ -6,10 +6,16 @@
     <RootNamespace>Leaf.Plugins.LeafCommons</RootNamespace>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <EnableDynamicLoading>true</EnableDynamicLoading>
-    <LeafSdkProject Condition="'$(LeafSdkProject)' == '' And Exists('..\..\..\redleaf\src\Leaf.Sdk\Leaf.Sdk.csproj')">..\..\..\redleaf\src\Leaf.Sdk\Leaf.Sdk.csproj</LeafSdkProject>
   </PropertyGroup>
+
+  <PropertyGroup>
+    <_LeafSdkRedLeafOnly>true</_LeafSdkRedLeafOnly>
+    <_LeafSdkStandalonePackage>true</_LeafSdkStandalonePackage>
+  </PropertyGroup>
+
+  <Import Project="../../LeafSdkResolution.targets" />
   <ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup>
-  <ItemGroup Condition="'$(LeafSdkProject)' == ''"><PackageReference Include="Leaf.Sdk" Version="0.1.*" /></ItemGroup>
+  <ItemGroup Condition="'$(_LeafSdkUsePackage)' == 'true'"><PackageReference Include="Leaf.Sdk" Version="0.1.*" /></ItemGroup>
   <ItemGroup Condition="'$(LeafSdkProject)' != ''"><ProjectReference Include="$(LeafSdkProject)" /></ItemGroup>
   <ItemGroup><PackageReference Include="SkiaSharp" Version="3.119.0" /></ItemGroup>
   <ItemGroup><PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.0" /></ItemGroup>
