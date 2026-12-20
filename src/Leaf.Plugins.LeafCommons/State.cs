@@ -141,7 +141,8 @@ public sealed record PublicAgentSettings(
     DateTimeOffset? AvatarSyncedAt = null,
     string? EnvoyId = null,
     bool RestrictedMode = false,
-    string? SuspendedBy = null)
+    string? SuspendedBy = null,
+    string? CustomAvatarAsset = null)
 {
     public string DisplayPersona(string publicName) => $"{AgentName} \u00b7 {publicName}";
 
@@ -155,6 +156,7 @@ public sealed record PublicAgentSettings(
         persona = DisplayPersona(publicName),
         avatar = Avatar,
         avatarSource = AvatarSource,
+        customAvatarAsset = CustomAvatarAsset,
         avatarSyncStatus = AvatarSyncStatus,
         avatarSyncReason = AvatarSyncReason,
         avatarResolvedAssetId = AvatarResolvedAssetId,
@@ -556,13 +558,15 @@ public sealed class CommonsStateStore(IEntityStore entities) : ICommonsAudit
             S(data, "envoy_credential"), S(data, "connection_status") ?? "disconnected",
             S(data, "avatar"),
             ConversationSwitches.Read(data), List(data["shareable_folders"]),
-            S(data, "avatar_source") is { } source && AvatarSources.IsValid(source)
-                ? source : AvatarSources.AgentAvatar,
+            // An unknown source (one a newer version wrote) is kept as is: the sync then fails with
+            // invalid_avatar_source instead of publishing the Agent avatar, and a save writes it back.
+            S(data, "avatar_source") ?? AvatarSources.AgentAvatar,
             S(data, "avatar_content_hash"), S(data, "avatar_sync_status") ?? "not-synced",
             S(data, "avatar_sync_reason"), S(data, "avatar_resolved_asset_id"),
             Date(data, "avatar_synced_at"), S(data, "envoy_id"),
             data["restricted_mode"]?.GetValue<bool?>() == true,
-            SuspensionSources.Normalize(S(data, "suspended_by")));
+            SuspensionSources.Normalize(S(data, "suspended_by")),
+            S(data, "custom_avatar_asset"));
     }
 
     private static JsonObject AgentToData(PublicAgentSettings value) => new()
@@ -585,6 +589,7 @@ public sealed class CommonsStateStore(IEntityStore entities) : ICommonsAudit
         ["envoy_id"] = value.EnvoyId,
         ["restricted_mode"] = value.RestrictedMode,
         ["suspended_by"] = value.SuspendedBy,
+        ["custom_avatar_asset"] = value.CustomAvatarAsset,
     };
 
     private static CommonsSettings ToLegacy(CommonsOwnerSettings owner, PublicAgentSettings? agent)

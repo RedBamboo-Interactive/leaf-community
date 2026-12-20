@@ -148,7 +148,8 @@ public sealed class PublicAgentAvatarSync(
                 ?? throw new AvatarSyncException("agent_not_public");
             if (!settings.Enabled) throw new AvatarSyncException("agent_not_public");
             if (string.IsNullOrWhiteSpace(settings.Credential)) throw new AvatarSyncException("envoy_credential_missing");
-            var image = await source.ResolveAsync(settings.AvatarSource, settings.AgentEntityId, ct);
+            var image = await source.ResolveAsync(settings.AvatarSource, settings.AgentEntityId,
+                settings.CustomAvatarAsset, ct);
             var prepared = processor.Prepare(image);
             if (string.Equals(prepared.ContentHash, settings.AvatarContentHash, StringComparison.Ordinal))
             {

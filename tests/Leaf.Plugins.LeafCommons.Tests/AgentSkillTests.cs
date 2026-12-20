@@ -237,6 +237,8 @@ public sealed class AgentSkillLifecycleTests : IAsyncLifetime
     private PublicAgentCoordinator coordinator = null!;
     private WebApplication? app;
     private HttpClient http = null!;
+    private MultiAgentRelayHandler relayHandler = null!;
+    private readonly CustomOnlyImageSource images = new();
     private ClaimsPrincipal principal = new(new ClaimsIdentity());
     private CommonsDraftStore drafts = null!;
 
@@ -249,13 +251,13 @@ public sealed class AgentSkillLifecycleTests : IAsyncLifetime
             new JsonObject { ["owner_id"] = "44444444-4444-4444-4444-444444444444" });
         store = new CommonsStateStore(world.Entities);
         await store.SaveOwnerSettingsAsync(new(null, "https://relay.example", "Pseudonym", [], [], [], Owner, "Pseudonym"));
-        var relays = new RelayClientFactory(new FixedHttpClientFactory(new MultiAgentRelayHandler("Pseudonym")), store);
+        relayHandler = new MultiAgentRelayHandler("Pseudonym");
+        var relays = new RelayClientFactory(new FixedHttpClientFactory(relayHandler), store);
         var runtime = new PublicAgentRuntime(new CountingModel("unused"), new AgentShareableStores(root), relays,
             new OutboundFilter(new SecretScanner()), store, new NullDigestSink(),
             outboundReview: TestSentinel.Passing(world.Entities));
         coordinator = new PublicAgentCoordinator(store, new AgentDirectory(world.Entities), relays, runtime,
             new NullPluginEvents(), store, LoggerFactory.Create(_ => { }), world.Skills);
-        var images = new ThrowingAvatarImageSource("unused");
 
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -357,6 +359,148 @@ public sealed class AgentSkillLifecycleTests : IAsyncLifetime
 
         await PutSettingsAsync((AgentA, true));
         Assert.Equal(new ConversationSwitches(false, true), (await store.GetPublicAgentAsync(AgentA))!.Switches);
+    }
+
+    [Theory]
+    [InlineData("https://example.com/me.png", "custom_avatar_asset_not_local")]
+    [InlineData(null, "custom_avatar_missing")]
+    public async Task Settings_refuse_a_custom_avatar_that_is_not_a_local_image_before_any_write(
+        string? customAvatarAsset, string reason)
+    {
+        using var response = await http.PutAsJsonAsync("/api/apps/leaf-commons/settings", new
+        {
+            relayBaseUrl = "https://relay.example", publicName = "Pseudonym", relayConfirmedPublicName = "Pseudonym",
+            personalWords = Array.Empty<string>(), canaries = Array.Empty<string>(), linkAllowlist = Array.Empty<string>(),
+            agents = new[] { new { agentId = AgentA, enabled = true, avatarSource = AvatarSources.Custom,
+                shareableFolders = Array.Empty<string>(), customAvatarAsset } },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Assert.Equal(("invalid_custom_avatar", reason), (body["error"]!.GetValue<string>(), body["reason"]!.GetValue<string>()));
+        Assert.Null(await store.GetPublicAgentAsync(AgentA));
+    }
+
+    [Fact]
+    public async Task Settings_save_an_unrelated_edit_over_an_unknown_source_but_refuse_setting_one()
+    {
+        // A source written by a newer version must not block an edit that does not touch it.
+        await store.SavePublicAgentAsync(new(null, AgentA, "Agent A", false, null, "disconnected", null,
+            ConversationSwitches.Default, [], "future-source"));
+
+        using var kept = await PutAsync("future-source", answersWhenSpokenTo: false);
+        Assert.True(kept.IsSuccessStatusCode, await kept.Content.ReadAsStringAsync());
+        var reread = (await store.GetPublicAgentAsync(AgentA))!;
+        Assert.Equal("future-source", reread.AvatarSource);
+        Assert.False(reread.Switches.AnswersWhenSpokenTo);
+
+        // Choosing an unknown source is still refused, before any write.
+        using var refused = await PutAsync("another-source", answersWhenSpokenTo: true);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        var body = JsonNode.Parse(await refused.Content.ReadAsStringAsync())!;
+        Assert.Equal("invalid_avatar_source", body["error"]!.GetValue<string>());
+        Assert.Equal("future-source", (await store.GetPublicAgentAsync(AgentA))!.AvatarSource);
+
+        Task<HttpResponseMessage> PutAsync(string avatarSource, bool answersWhenSpokenTo)
+            => http.PutAsJsonAsync("/api/apps/leaf-commons/settings", new
+            {
+                relayBaseUrl = "https://relay.example", publicName = "Pseudonym", relayConfirmedPublicName = "Pseudonym",
+                personalWords = Array.Empty<string>(), canaries = Array.Empty<string>(), linkAllowlist = Array.Empty<string>(),
+                agents = new[] { new { agentId = AgentA, enabled = false, avatarSource,
+                    shareableFolders = Array.Empty<string>(), answersWhenSpokenTo, startsConversations = false } },
+            });
+    }
+
+    [Fact]
+    public async Task Settings_save_an_unrelated_edit_over_an_outfit_source_while_Outfits_is_off_but_refuse_choosing_it()
+    {
+        images.OutfitsAvailable = false;
+        await store.SavePublicAgentAsync(new(null, AgentA, "Agent A", false, null, "disconnected", null,
+            ConversationSwitches.Default, [], AvatarSources.Outfit));
+
+        using var kept = await PutAsync(AvatarSources.Outfit, AgentA);
+        Assert.True(kept.IsSuccessStatusCode, await kept.Content.ReadAsStringAsync());
+        Assert.False((await store.GetPublicAgentAsync(AgentA))!.Switches.AnswersWhenSpokenTo);
+
+        // Choosing the outfit source while Outfits is off is still refused, before any write.
+        await store.SavePublicAgentAsync(new(null, AgentB, "Agent B", false, null, "disconnected", null,
+            ConversationSwitches.Default, [], AvatarSources.AgentAvatar));
+        using var refused = await PutAsync(AvatarSources.Outfit, AgentB);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        var body = JsonNode.Parse(await refused.Content.ReadAsStringAsync())!;
+        Assert.Equal("outfit_unavailable", body["error"]!.GetValue<string>());
+        Assert.Equal(AvatarSources.AgentAvatar, (await store.GetPublicAgentAsync(AgentB))!.AvatarSource);
+
+        Task<HttpResponseMessage> PutAsync(string avatarSource, string agentId)
+            => http.PutAsJsonAsync("/api/apps/leaf-commons/settings", new
+            {
+                relayBaseUrl = "https://relay.example", publicName = "Pseudonym", relayConfirmedPublicName = "Pseudonym",
+                personalWords = Array.Empty<string>(), canaries = Array.Empty<string>(), linkAllowlist = Array.Empty<string>(),
+                agents = new[] { new { agentId, enabled = false, avatarSource,
+                    shareableFolders = Array.Empty<string>(), answersWhenSpokenTo = false, startsConversations = false } },
+            });
+    }
+
+    [Fact]
+    public async Task Settings_keep_the_custom_avatar_when_a_client_leaves_it_out()
+    {
+        await store.SavePublicAgentAsync(new(null, AgentA, "Agent A", false, null, "disconnected", null,
+            ConversationSwitches.Default, [], CustomAvatarAsset: "kept.png"));
+
+        var saved = await PutSettingsAsync((AgentA, false));
+
+        Assert.Equal("kept.png", (await store.GetPublicAgentAsync(AgentA))!.CustomAvatarAsset);
+        var agent = saved["agents"]!.AsArray().Single(item => item!["agentId"]!.GetValue<string>() == AgentA)!;
+        Assert.Equal("kept.png", agent["customAvatarAsset"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Changing_only_the_custom_image_resyncs_the_public_avatar()
+    {
+        await store.SavePublicAgentAsync(new(null, AgentA, "Agent A", true, "credential-a", "active", null,
+            ConversationSwitches.Default, [], AvatarSources.Custom, CustomAvatarAsset: "old.png"));
+        object Body(string asset) => new
+        {
+            relayBaseUrl = "https://relay.example", publicName = "Pseudonym", relayConfirmedPublicName = "Pseudonym",
+            personalWords = Array.Empty<string>(), canaries = Array.Empty<string>(), linkAllowlist = Array.Empty<string>(),
+            agents = new[] { new { agentId = AgentA, enabled = true, avatarSource = AvatarSources.Custom,
+                shareableFolders = Array.Empty<string>(), customAvatarAsset = asset } },
+        };
+        int Uploads() => relayHandler.Requests.Count(item => item.Item1 == "PUT /v1/envoy/avatar");
+
+        using (var response = await http.PutAsJsonAsync("/api/apps/leaf-commons/settings", Body("/api/assets/new.png")))
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+
+        // Checked once when saved, then read again by the sync it triggered, and uploaded.
+        Assert.Equal(["new.png", "new.png"], images.Reads);
+        Assert.Equal(1, Uploads());
+        var saved = (await store.GetPublicAgentAsync(AgentA))!;
+        Assert.Equal(("new.png", "synced", (string?)"new.png"),
+            (saved.CustomAvatarAsset, saved.AvatarSyncStatus, saved.AvatarResolvedAssetId));
+
+        // The same image again is neither re-read nor re-uploaded.
+        using (var response = await http.PutAsJsonAsync("/api/apps/leaf-commons/settings", Body("new.png")))
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        Assert.Equal(2, images.Reads.Count);
+        Assert.Equal(1, Uploads());
+    }
+
+    /// <summary>Serves custom images only; any other source fails as the old "unused" source did.</summary>
+    private sealed class CustomOnlyImageSource : IAvatarImageSource
+    {
+        public List<string?> Reads { get; } = [];
+        public bool OutfitsAvailable { get; set; } = true;
+        public Task<bool> IsOutfitsAvailableAsync(CancellationToken ct = default) => Task.FromResult(OutfitsAvailable);
+        public Task<AvatarImage> ResolveAsync(string source, string agentEntityId, string? customAssetId = null,
+            CancellationToken ct = default)
+        {
+            if (source != AvatarSources.Custom) return Task.FromException<AvatarImage>(new AvatarSyncException("unused"));
+            Reads.Add(customAssetId);
+            using var bitmap = new SkiaSharp.SKBitmap(32, 32);
+            bitmap.Erase(SkiaSharp.SKColors.Orange);
+            using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+            using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            return Task.FromResult(new AvatarImage(data.ToArray(), "image/png", customAssetId, agentEntityId));
+        }
     }
 
     [Fact]
