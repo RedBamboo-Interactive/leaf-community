@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url"
 // --redleaf-commit and --redbamboo-commit, and they are checked against the checkouts and recorded here.
 const INPUT_KEYS = ["backendProject", "classification", "component", "dependencies", "frontendDirectory", "inputType", "leafSdk", "redbamboo", "runtimeRequirements", "schemaVersion", "targetPlatform", "testProject", "toolchain"]
 const SHARED = [
+  ["redbamboo-chat", "@redbamboo/chat", "packages/chat"],
   ["redbamboo-ui", "@redbamboo/ui", "packages/ui"],
   ["redbamboo-utility", "@redbamboo/utility", "packages/utility"],
 ]
@@ -17,6 +18,7 @@ const PERMISSIONS = [
 ]
 const SLOTS = [
   { surface: "backend", role: "contributes", id: "nova-unread-digests", target: "nova", slot: "context-contributor", contract: "leaf.context-fragment/1" },
+  { surface: "frontend", role: "contributes", id: "bug-reports", target: "nova", slot: "discussion-transcript-notices" },
 ]
 
 function fail(message) { throw new Error(message) }
@@ -124,7 +126,7 @@ export function validateInput(input, manifest, packageJson) {
   if (input.component.id !== "leaf-commons" || input.component.kind !== "extension"
       || input.component.version !== manifest.version) fail("Producer component identity must match plugin.json.")
   if (manifest.id !== "leaf-commons" || manifest.name !== "Leaf Community"
-      || manifest.kernelApi !== "^0.1.13" || manifest.backend?.assembly !== "Leaf.Plugins.LeafCommons"
+      || manifest.kernelApi !== "^0.1.27" || manifest.backend?.assembly !== "Leaf.Plugins.LeafCommons"
       || !manifest.frontend) fail("plugin.json must describe the Leaf Community backend-plus-frontend extension.")
   if (manifest.frontend.package !== packageJson.name || packageJson.name !== "leaf-commons-web"
       || packageJson.version !== manifest.version) fail("Leaf Community frontend identity does not match plugin.json.")
@@ -132,7 +134,11 @@ export function validateInput(input, manifest, packageJson) {
   same(manifest.requires, ["entities", "assets", "records", "discussions", "nova"], "kernel capability requirements")
   same(manifest.permissions, PERMISSIONS, "permissions")
   same(manifest.backend.extensions?.map(({ id, target, slot, contract }) => ({ id, target, slot, contract })),
-    SLOTS.map(({ id, target, slot, contract }) => ({ id, target, slot, contract })), "backend extension contributions")
+    SLOTS.filter((item) => item.surface === "backend").map(({ id, target, slot, contract }) => ({ id, target, slot, contract })),
+    "backend extension contributions")
+  same(manifest.frontend.extensions?.map(({ id, target, slot }) => ({ id, target, slot })),
+    SLOTS.filter((item) => item.surface === "frontend").map(({ id, target, slot }) => ({ id, target, slot })),
+    "frontend extension contributions")
   if (packageJson.private !== true) fail("Leaf Community frontend must remain private and package-only.")
   same(input.redbamboo.inputs.map((item) => [item.id, item.name, item.sourcePath]), SHARED, "RedBamboo fan-in")
   for (const [index, item] of input.redbamboo.inputs.entries()) {

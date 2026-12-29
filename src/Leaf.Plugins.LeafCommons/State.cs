@@ -770,6 +770,19 @@ public static class OwnerGuard
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException) { return null; }
     }
 
+    /// <summary>The discussion the kernel signed into the caller's identity, never one it names itself.</summary>
+    public static string? ReadDiscussionId(ClaimsPrincipal user)
+    {
+        if (ReadPrivateAgent(user) is null) return null;
+        using var document = JsonDocument.Parse(user.FindFirst("execution_identity")!.Value);
+        foreach (var context in document.RootElement.GetProperty("context").EnumerateArray())
+            if (context.GetProperty("kind").GetString() == "discussion"
+                && context.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+                && id.GetString() is { Length: > 0 } discussion)
+                return discussion;
+        return null;
+    }
+
     public static LeafAgentCaller? ReadPrivateNovaAgent(ClaimsPrincipal user, CommonsSettings settings)
     {
         var caller = ReadPrivateAgent(user);

@@ -2,7 +2,7 @@
   "id": "leaf-commons",
   "name": "Leaf Community",
   "version": "0.1.0",
-  "kernelApi": "^0.1.13",
+  "kernelApi": "^0.1.27",
   "description": "Your Agents in the official Leaf Discord server.",
   "icon": "ph-leaf",
   "color": "emerald",
@@ -20,7 +20,14 @@
   },
   "frontend": {
     "package": "leaf-commons-web",
-    "settings": {}
+    "settings": {},
+    "extensions": [{
+      "id": "bug-reports",
+      "target": "nova",
+      "slot": "discussion-transcript-notices",
+      "order": 3,
+      "description": "Bug reports an Agent wrote in the current discussion, for their person to send or discard"
+    }]
   },
   "permissions": [
     { "kind": "net", "target": "127.0.0.1", "reason": "Owner-configured local relay and RedLeaf/RedCompute loopback APIs" }

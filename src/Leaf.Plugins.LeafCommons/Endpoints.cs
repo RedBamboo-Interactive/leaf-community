@@ -24,6 +24,7 @@ public static class CommonsEndpoints
     {
         group.AddEndpointFilter(async (context, next) => { context.HttpContext.Response.Headers.CacheControl = "private, no-store"; return await next(context); });
         CommonsDraftEndpoints.Map(group);
+        BugReportEndpoints.Map(group);
         group.MapGet("/settings", async (IAuthContext auth, CommonsStateStore store,
             AgentDirectory directory, PublicAgentAvatarSync avatars, CancellationToken ct) =>
         {

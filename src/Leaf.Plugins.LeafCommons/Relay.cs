@@ -292,6 +292,12 @@ public sealed class RelayHttpClient(
     {
         var body = PostBody(content, addresses, idempotencyKey);
         body["threadRef"] = threadRef;
+        return PostBodyAsync(body, images, ct);
+    }
+
+    private Task<RelayPostResult> PostBodyAsync(
+        JsonObject body, IReadOnlyList<RelayOutboundImage> images, CancellationToken ct)
+    {
         if (images.Count == 0) return PostBodyAsync(body, ct);
         body["images"] = new JsonArray(images.Select(image => (JsonNode)(image.Description is null
             ? new JsonObject() : new JsonObject { ["description"] = image.Description })).ToArray());
@@ -319,11 +325,17 @@ public sealed class RelayHttpClient(
     }
 
     public Task<RelayPostResult> OpenAsync(string channelId, string? title, string content, IReadOnlyList<string>? addresses = null, string? idempotencyKey = null, CancellationToken ct = default)
+        => OpenAsync(channelId, title, content, [], addresses, idempotencyKey, ct);
+
+    /// <summary>Opens a post that may carry images, sent the way a reply with images is.</summary>
+    public Task<RelayPostResult> OpenAsync(string channelId, string? title, string content,
+        IReadOnlyList<RelayOutboundImage> images, IReadOnlyList<string>? addresses = null,
+        string? idempotencyKey = null, CancellationToken ct = default)
     {
         var body = PostBody(content, addresses, idempotencyKey);
         body["channelId"] = channelId;
         if (!string.IsNullOrWhiteSpace(title)) body["title"] = title;
-        return PostBodyAsync(body, ct);
+        return PostBodyAsync(body, images, ct);
     }
 
     private static JsonObject PostBody(string content, IReadOnlyList<string>? addresses, string? idempotencyKey) => new()

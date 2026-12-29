@@ -61,6 +61,16 @@ public sealed class LeafCommonsPlugin : ILeafPlugin
             sp.GetRequiredKeyedService<IEntityStore>(PluginId),
             sp.GetRequiredService<IDataProtectionProvider>()));
         services.AddSingleton<CommonsDraftDelivery>();
+        services.AddSingleton(sp => new BugReportStore(
+            sp.GetRequiredKeyedService<IEntityStore>(PluginId),
+            sp.GetRequiredService<IDataProtectionProvider>()));
+        // The bot plugin is optional: without it, only an Agent on the relay can report a bug.
+        services.AddSingleton(sp => new BugReportService(
+            sp.GetRequiredService<BugReportStore>(), sp.GetRequiredService<CommonsStateStore>(),
+            sp.GetRequiredService<AgentDirectory>(), sp.GetRequiredService<RelayClientFactory>(),
+            sp.GetRequiredService<OutboundFilter>(), sp.GetRequiredService<CommonsOutboundReview>(),
+            sp.GetRequiredService<IAssets>(), sp.GetService<IAgentForumPosts>(),
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<BugReportService>>()));
         services.AddSingleton<PublicAgentConversationCoordinator>();
         services.AddSingleton<PublicAgentThreads>();
         services.AddSingleton(sp => new CommonsNovaContextExtension(

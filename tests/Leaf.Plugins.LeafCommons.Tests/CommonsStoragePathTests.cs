@@ -62,6 +62,6 @@ public sealed class CommonsStoragePathTests : IDisposable
     }
 
     [Fact]
-    public void The_manifest_requires_a_kernel_that_has_the_data_directory()
-        => Assert.Equal("^0.1.13", new LeafCommonsPlugin().Manifest.KernelApi);
+    public void The_manifest_requires_a_kernel_that_has_every_service_it_uses()
+        => Assert.Equal("^0.1.27", new LeafCommonsPlugin().Manifest.KernelApi);
 }

@@ -9,7 +9,7 @@ const manifest=JSON.parse(fs.readFileSync(path.resolve(fileURLToPath(import.meta
 const source=fs.readFileSync(path.resolve(fileURLToPath(import.meta.url),"../src/plugin.tsx"),"utf8")
 for(const extension of manifest.frontend?.extensions??[]){
   const map=source.match(/export const frontendExtensions\s*=\s*\{([\s\S]*?)\}/)?.[1]??""
-  if(!new RegExp(`(?:^|[,\\s])${extension.id}\\s*:`).test(map))
+  if(!new RegExp(`(?:^|[,\\s"])${extension.id}"?\\s*:`).test(map))
     throw new Error(`Frontend extension '${extension.id}' is declared in plugin.json but missing from frontendExtensions`)
 }
 if(manifest.frontend?.settings && !/settingsPanel\s*:\s*\{\s*Component\s*:/.test(source))

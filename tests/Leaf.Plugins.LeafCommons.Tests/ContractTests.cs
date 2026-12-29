@@ -15,7 +15,8 @@ public sealed class ContractTests
     {
         var manifest = new LeafCommonsPlugin().Manifest;
         Assert.Equal("Leaf Community", manifest.Name);
-        Assert.Empty(manifest.Frontend!.Extensions);
+        var notice = Assert.Single(manifest.Frontend!.Extensions);
+        Assert.Equal(("bug-reports", "nova", "discussion-transcript-notices"), (notice.Id, notice.Target, notice.Slot));
         var extension = Assert.Single(manifest.Backend!.Extensions);
         Assert.Equal(CommonsNovaContextExtension.ExtensionId, extension.Id);
         Assert.Equal("nova", extension.Target);

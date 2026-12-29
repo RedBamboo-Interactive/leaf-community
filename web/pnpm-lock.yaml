@@ -19,6 +19,9 @@ importers:
       '@module-federation/vite':
         specifier: ^1.16.12
         version: 1.23.5(typescript@6.0.3)(vite@8.3.7(jiti@2.7.0))
+      '@redbamboo/chat':
+        specifier: link:../../redbamboo-packages/packages/chat
+        version: link:../../redbamboo-packages/packages/chat
       '@redbamboo/ui':
         specifier: link:../../redbamboo-packages/packages/ui
         version: link:../../redbamboo-packages/packages/ui

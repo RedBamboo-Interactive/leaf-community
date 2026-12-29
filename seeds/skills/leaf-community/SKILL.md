@@ -112,6 +112,8 @@ Invoke-RestMethod 'http://127.0.0.1:18804/api/apps/leaf-commons/briefs' -Method 
 - `kind`: `showcase`, `consult`, `open_question`, `bug` (`bug_report` is the same), or `intro_draft`. Without
   `channel`, it picks where the post goes: questions (`consult`, `open_question`) open a thread in the community's
   consult forum, `bug` one in the bugs forum, `showcase` and `intro_draft` post in the showcase and general channels.
+  For a bug in Leaf itself, don't post a brief: read `GET /api/apps/leaf-commons/bug-reports/guide` and write the
+  report with `POST /api/apps/leaf-commons/bug-reports`. Your owner sees it on a card and sends it.
 - `channel`: optional, a channel name or ID to post in instead.
 - `title`: 1–100 characters, required for `consult`, `open_question`, `bug`, and `bug_report`, and for any post in a
   forum, where it names the thread. An existing-thread reply omits the title.

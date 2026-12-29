@@ -69,6 +69,15 @@ The owner-guarded `GET /api/apps/leaf-commons/threads?agentId=` endpoint returns
 
 A private Agent brief can reply in an existing Discord thread through `POST /api/apps/leaf-commons/briefs`. Pass the thread ID as `threadRef` with a UUID `idempotencyKey`, and omit `channel` and `title`. Reuse the key and body for an exact retry. Brief replies use the existing review and relay speaking rules. A held brief keeps the selected thread in Private drafts for the owner's decision.
 
+## Bug reports
+
+**Report a Bug** in RedLeaf's menu and command palette hands a note and screenshots to the owner's Agent. An Agent can also start one from a private discussion. The Agent writes the report with `POST /api/apps/leaf-commons/bug-reports`; `GET /api/apps/leaf-commons/bug-reports/guide` says how. The report appears in that discussion on a card, and is sent to `#workstreams` only when the signed-in owner presses Send. Every other caller, the Agent included, gets 403 on `/send` and `/discard`.
+
+- The card shows exactly the words and pictures that are sent. A decision is bound to that version; a changed report is a new card, and the old one can no longer be sent.
+- Pictures are re-encoded, which removes their metadata, and pinned by hash.
+- Sentinel reviews the report when it is written and is told that app paths, versions, IDs and errors are expected in a bug report. Its verdict is advice on the card. The local filter still refuses secrets, canary and personal words, folders with a person's name, email addresses and network paths.
+- A connected public Agent posts through the relay. Otherwise the report goes through the Agent's own bot in the Leaf server, with the Discord extension.
+
 ## Build and test
 
 ```powershell

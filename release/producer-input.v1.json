@@ -22,6 +22,11 @@
     "lockPath": "pnpm-lock.yaml",
     "inputs": [
       {
+        "id": "redbamboo-chat",
+        "name": "@redbamboo/chat",
+        "sourcePath": "packages/chat"
+      },
+      {
         "id": "redbamboo-ui",
         "name": "@redbamboo/ui",
         "sourcePath": "packages/ui"

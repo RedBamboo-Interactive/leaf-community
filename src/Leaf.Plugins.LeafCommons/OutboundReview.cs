@@ -39,11 +39,13 @@ public sealed class CommonsOutboundReview(
     /// image sent; a reviewer that ignored the images, or could not see them, is unavailable.
     /// Inside an Agent's own request the review inherits that execution identity; with no request
     /// to inherit it states its own provenance for <paramref name="ownerUserId"/>
-    /// (<see cref="CommonsComputeProvenance.ForCallerAsync"/>).
+    /// (<see cref="CommonsComputeProvenance.ForCallerAsync"/>). <paramref name="audience"/> describes
+    /// other readers than the usual channel; it is fixed text of this plugin, never the Agent's.
     /// </summary>
     public async Task<CommonsOutboundVerdict> ReviewAsync(
         string agentEntityId, string threadRef, string content, string key, CancellationToken ct = default,
-        IReadOnlyList<ExternalConversationOutputAsset>? images = null, string? ownerUserId = null)
+        IReadOnlyList<ExternalConversationOutputAsset>? images = null, string? ownerUserId = null,
+        string audience = Audience)
     {
         images ??= [];
         var watch = Stopwatch.StartNew();
@@ -68,7 +70,7 @@ public sealed class CommonsOutboundReview(
                     AgentRef = agentEntityId,
                     ComputeProvenance = provenance,
                     Direction = UntrustedContentDirection.Outbound,
-                    Audience = Audience,
+                    Audience = audience,
                     IdempotencyKey = reviewKey,
                     JobName = "Leaf Community outbound review",
                     Images = images.Count == 0 ? null : images.Select(CommonsImages.ReviewImage).ToArray(),
