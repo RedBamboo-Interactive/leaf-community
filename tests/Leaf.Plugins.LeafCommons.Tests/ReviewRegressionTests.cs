@@ -51,7 +51,6 @@ public sealed class ReviewRegressionTests : IDisposable
     }
 
     [Theory]
-    [InlineData("bug", null, "300")]
     [InlineData("showcase", null, "100")]
     [InlineData("intro_draft", null, "400")]
     [InlineData("consult", "#bugs", "300")]

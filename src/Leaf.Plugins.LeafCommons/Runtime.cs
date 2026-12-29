@@ -266,7 +266,9 @@ public sealed class PublicAgentRuntime(
 
     private static void ValidateBrief(BriefSubmission brief)
     {
-        if (!new[] { "showcase", "consult", "open_question", "bug", "bug_report", "intro_draft" }.Contains(brief.Kind))
+        if (brief.Kind is "bug" or "bug_report")
+            throw new ArgumentException("A bug is not a brief: write it with POST /api/apps/leaf-commons/bug-reports, and your person sends it. Read GET /api/apps/leaf-commons/bug-reports/guide first.");
+        if (!new[] { "showcase", "consult", "open_question", "intro_draft" }.Contains(brief.Kind))
             throw new ArgumentException("Unsupported brief kind");
         if (string.IsNullOrWhiteSpace(brief.Content) || brief.Content.Length > 12_000)
             throw new ArgumentException("Brief content must be 1-12000 characters");
@@ -280,7 +282,7 @@ public sealed class PublicAgentRuntime(
             if (brief.IdempotencyKey is null || brief.IdempotencyKey == Guid.Empty)
                 throw new ArgumentException("Thread replies require a non-empty UUID idempotency key");
         }
-        else if (brief.Kind is "consult" or "open_question" or "bug" or "bug_report")
+        else if (brief.Kind is "consult" or "open_question")
         {
             if (string.IsNullOrWhiteSpace(brief.Title) || brief.Title.Length > 100)
                 throw new ArgumentException("Thread-opening briefs require a 1-100 character title");
@@ -309,7 +311,6 @@ public sealed class PublicAgentRuntime(
         string[] hints = brief.Kind switch
         {
             "consult" or "open_question" => [],
-            "bug" or "bug_report" => ["bug"],
             "showcase" => ["showcase"],
             _ => ["intro", "general", "général"],
         };

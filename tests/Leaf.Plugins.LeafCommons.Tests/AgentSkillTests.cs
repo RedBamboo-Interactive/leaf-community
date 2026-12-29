@@ -88,7 +88,7 @@ public sealed class LeafCommunitySkillSeedTests
         Assert.Contains("up to four times in total", skill);
         // Briefs.
         Assert.Contains("POST http://127.0.0.1:18804/api/apps/leaf-commons/briefs", skill);
-        foreach (var kind in new[] { "showcase", "consult", "open_question", "bug", "bug_report", "intro_draft" })
+        foreach (var kind in new[] { "showcase", "consult", "open_question", "intro_draft" })
             Assert.Contains($"`{kind}`", skill);
         foreach (var code in new[] { "owner_agent_required", "agent_not_public", "invalid_brief",
                      "starts_disabled", "unknown_channel", "content-too-long", "sentinel_held", "sentinel_unavailable" })
@@ -630,9 +630,15 @@ public sealed class AgentSkillLifecycleTests : IAsyncLifetime
             ConversationSwitches.Default, []));
         var caller = Execution(AgentA, Owner, "discussion");
 
-        var untitled = await PostBriefAsync(caller, new { kind = "bug", content = "Steps to reproduce." });
+        var untitled = await PostBriefAsync(caller, new { kind = "consult", content = "What I need." });
         Assert.Equal(HttpStatusCode.BadRequest, untitled.Status);
         Assert.Equal("invalid_brief", untitled.Body["error"]!.GetValue<string>());
+        foreach (var kind in new[] { "bug", "bug_report" })
+        {
+            var bug = await PostBriefAsync(caller, new { kind, title = "Broken", content = "Steps.", ownerRequested = true });
+            Assert.Equal(HttpStatusCode.BadRequest, bug.Status);
+            Assert.Contains("/bug-reports", bug.Body.ToJsonString());
+        }
         var unknown = await PostBriefAsync(caller, new { kind = "announcement", content = "Hello." });
         Assert.Equal("invalid_brief", unknown.Body["error"]!.GetValue<string>());
         var tooMany = await PostBriefAsync(caller, new { kind = "showcase", content = "Look.",
